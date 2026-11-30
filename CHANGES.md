@@ -1,10 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.7.0
 
 - Fix `github-token` leaking into logs and error messages: the token is now registered with `core.setSecret`, passed to git through `GIT_CONFIG_*` environment variables instead of `git config --global` command lines, and redacted from failed-command output. The token is no longer written to `~/.gitconfig`; git 2.31 or newer is required [@davesnx](https://github.com/davesnx)
 - The token now applies to all `https://github.com/` git URLs, not only `git@github.com:` ones, because both `insteadOf` rewrites are active [@davesnx](https://github.com/davesnx)
 - Delete `~/.config/dune/github.token` after the run, on success and on failure [@davesnx](https://github.com/davesnx)
+- Report the original error when a release fails, not only "tag has been deleted", and stop hiding directory creation errors when cloning opam-repository [#19](https://github.com/davesnx/dune-release-action/pull/19) [@davesnx](https://github.com/davesnx)
 
 ## v0.6.0
 
