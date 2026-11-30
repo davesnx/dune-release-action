@@ -52,7 +52,8 @@ jobs:
               verbose: true
             expect-success: true
             expect-outputs:
-              - version: "0.1.0"
+              version: "0.1.0"
+              release-status: "success"
 
           - name: "dry-run"
             description: "Test dry-run mode (validation only)"
@@ -91,7 +92,7 @@ jobs:
               to-opam-repository: false
               to-github-releases: false
             expect-success: false
-            expect-error: "opam"
+            expect-error: "Lint failed: invalid opam file"
 
           - name: "missing-version-in-changelog"
             description: "Test when version not in CHANGES.md"
@@ -106,7 +107,7 @@ jobs:
               to-opam-repository: false
               to-github-releases: false
             expect-success: false
-            expect-error: "version"
+            expect-error: "Changelog validation failed"
 
           - name: "custom-changelog-path"
             description: "Test with custom changelog file"
@@ -230,15 +231,27 @@ jobs:
 
       - name: Validate outputs
         if: matrix.scenario.expect-outputs
+        env:
+          ACTUAL: ${{ toJSON(steps.test-action.outputs) }}
+          EXPECTED: ${{ toJSON(matrix.scenario.expect-outputs) }}
         run: |
-          echo "Checking outputs..."
-          echo "✅ Output validation (placeholder)"
+          echo "Actual outputs: $ACTUAL"
+          jq -e --argjson actual "$ACTUAL" 'to_entries | all(.value == $actual[.key])' <<< "$EXPECTED"
 
       - name: Check error message
         if: matrix.scenario.expect-error && steps.test-action.outcome == 'failure'
+        env:
+          INPUT_PACKAGES: ${{ matrix.scenario.inputs.package-name }}
+          INPUT_CHANGELOG: ${{ matrix.scenario.inputs.changelog }}
+          INPUT_TO-OPAM-REPOSITORY: ${{ matrix.scenario.inputs.to-opam-repository }}
+          INPUT_TO-GITHUB-RELEASES: ${{ matrix.scenario.inputs.to-github-releases }}
+          INPUT_GITHUB-TOKEN: ${{ github.token }}
+          TEST_OVERRIDE_GITHUB_REF: refs/tags/0.1.0
+          EXPECTED_ERROR: ${{ matrix.scenario.expect-error }}
         run: |
-          echo "Checking for expected error keyword: ${{ matrix.scenario.expect-error }}"
-          echo "✅ Error validation (placeholder)"
+          node dist/index.js > action.log 2>&1 || true
+          cat action.log
+          grep -qiF -- "$EXPECTED_ERROR" action.log
 
   lint-integration-tests:
     name: Lint integration test - ${{ matrix.scenario.name }}
