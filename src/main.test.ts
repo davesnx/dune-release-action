@@ -1,7 +1,8 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
+import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, addGitConfigEnv, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
 import Fs from 'fs';
+import OS from 'os';
 import Path from 'path';
 import { DEFAULT_CHANGELOG_PATH } from './main';
 
@@ -105,6 +106,30 @@ function createExactMatchExecutor(opts: { failing: string[]; duneLock?: boolean 
   };
 }
 
+function saveGitConfigEnv(): () => void {
+  const isGitConfigKey = (key: string) => key.startsWith('GIT_CONFIG_');
+  const saved = Object.entries(process.env).filter(([key]) => isGitConfigKey(key));
+  return () => {
+    for (const key of Object.keys(process.env).filter(isGitConfigKey)) {
+      delete process.env[key];
+    }
+    for (const [key, value] of saved) {
+      process.env[key] = value;
+    }
+  };
+}
+
+function gitConfigValues(env: NodeJS.ProcessEnv, key: string): string[] {
+  const count = Number(env.GIT_CONFIG_COUNT);
+  const values: string[] = [];
+  for (let i = 0; i < count; i++) {
+    if (env[`GIT_CONFIG_KEY_${i}`] === key) {
+      values.push(env[`GIT_CONFIG_VALUE_${i}`]!);
+    }
+  }
+  return values;
+}
+
 function createTestContext(overrides: Partial<GitHubContext> = {}): GitHubContext {
   return {
     ref: 'refs/tags/v1.0.0',
@@ -194,6 +219,198 @@ describe('Git configuration', () => {
 
     const gitConfigUrl = `https://x-access-token:${context.token}@github.com/`;
     assert.ok(gitConfigUrl.includes(context.token));
+  });
+
+  test('never puts the token on a command line or in logs, and passes it via env', async () => {
+    const token = 'ghp_SuperSecretToken123';
+    const restoreEnv = saveGitConfigEnv();
+    const logged: string[] = [];
+    const savedWrite = process.stdout.write.bind(process.stdout);
+    (process.stdout as any).write = (chunk: any) => {
+      logged.push(String(chunk));
+      return true;
+    };
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['opam --version', '2.1.0'],
+        ['dune-release --version', '2.0.0'],
+        ['git ls-remote', ''],
+      ]),
+      execErrors: new Map([
+        ['git config', new Error(`fatal: could not lock config file`)],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext({ token }), true, mockExecutor);
+    let thrown: Error | undefined;
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true);
+    } catch (error: any) {
+      thrown = error;
+    } finally {
+      (process.stdout as any).write = savedWrite;
+    }
+    try {
+      assert.ok(thrown, 'release should fail');
+      assert.ok(!thrown!.message.includes(token), 'thrown message must not contain the token');
+      for (const command of mockExecutor.commands) {
+        assert.ok(!command.includes(token), `command must not contain the token: ${command}`);
+      }
+      assert.ok(!logged.join('').includes(token), 'logs must not contain the token');
+      const values = gitConfigValues(process.env, `url.https://x-access-token:${token}@github.com/.insteadOf`);
+      assert.deepStrictEqual(values, ['https://github.com/', 'git@github.com:']);
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  test('redacts the token from failing command output', async () => {
+    const token = 'ghp_AnotherSecret456';
+    const restoreEnv = saveGitConfigEnv();
+    const savedWrite = process.stdout.write.bind(process.stdout);
+    const logged: string[] = [];
+    (process.stdout as any).write = (chunk: any) => { logged.push(String(chunk)); return true; };
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['opam --version', '2.1.0'],
+        ['dune-release --version', '2.0.0'],
+        ['git ls-remote', ''],
+        ['git config', ''],
+      ]),
+      execErrors: new Map([
+        ['git clone', new Error(`fatal: unable to access 'https://x-access-token:${token}@github.com/ocaml/opam-repository.git/'`)],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext({ token }), true, mockExecutor);
+    let thrown: Error | undefined;
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true);
+    } catch (error: any) {
+      thrown = error;
+    } finally {
+      (process.stdout as any).write = savedWrite;
+      restoreEnv();
+    }
+    assert.ok(thrown);
+    assert.ok(!thrown!.message.includes(token));
+    assert.ok(logged.join('').includes('x-access-token:***@github.com'));
+    assert.ok(!logged.join('').includes(token));
+  });
+
+  test('exposes the token to git only through GIT_CONFIG_* when configuration succeeds', async () => {
+    const token = 'ghp_SuccessPathToken789';
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['dune-release --version', '2.0.0'],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext({ token }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+      assert.ok(mockExecutor.commands.some(command => command.includes('git config --global user.name')));
+      assert.deepStrictEqual(
+        gitConfigValues(process.env, `url.https://x-access-token:${token}@github.com/.insteadOf`),
+        ['https://github.com/', 'git@github.com:']
+      );
+      for (const command of mockExecutor.commands) {
+        assert.ok(!command.includes(token), `command must not contain the token: ${command}`);
+      }
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  test('addGitConfigEnv starts at index 0 without GIT_CONFIG_COUNT', () => {
+    const env: NodeJS.ProcessEnv = {};
+    addGitConfigEnv(env, [['a.b', 'one'], ['c.d', 'two']]);
+    assert.deepStrictEqual(env, {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'a.b',
+      GIT_CONFIG_VALUE_0: 'one',
+      GIT_CONFIG_KEY_1: 'c.d',
+      GIT_CONFIG_VALUE_1: 'two'
+    });
+  });
+
+  test('addGitConfigEnv appends after an existing count', () => {
+    const env: NodeJS.ProcessEnv = {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'x.y',
+      GIT_CONFIG_VALUE_0: 'kept'
+    };
+    addGitConfigEnv(env, [['a.b', 'one']]);
+    assert.deepStrictEqual(env, {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'x.y',
+      GIT_CONFIG_VALUE_0: 'kept',
+      GIT_CONFIG_KEY_1: 'a.b',
+      GIT_CONFIG_VALUE_1: 'one'
+    });
+  });
+
+  for (const invalid of ['abc', '-3', '']) {
+    test(`addGitConfigEnv treats count ${JSON.stringify(invalid)} as 0`, () => {
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: invalid };
+      addGitConfigEnv(env, [['a.b', 'one']]);
+      assert.deepStrictEqual(env, {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'a.b',
+        GIT_CONFIG_VALUE_0: 'one'
+      });
+    });
+  }
+});
+
+describe('Token file', () => {
+  const tokenPath = Path.join(OS.homedir(), '.config', 'dune', 'github.token');
+
+  test('is removed after a successful run', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({});
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-success' }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+    } finally {
+      restoreEnv();
+    }
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.content, 'tok-success');
+    assert.strictEqual(mockExecutor.fileExists(tokenPath), false);
+  });
+
+  test('is removed after a failed run', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({
+      execErrors: new Map([['git clone', new Error('clone failed')]])
+    });
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-failure' }), false, mockExecutor);
+    try {
+      await assert.rejects(manager.runRelease('pkg', null, createTestConfig(), true, true));
+    } finally {
+      restoreEnv();
+    }
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.content, 'tok-failure');
+    assert.strictEqual(mockExecutor.fileExists(tokenPath), false);
+  });
+
+  test('is replaced rather than overwritten, so it gets mode 0600', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({ files: new Map([[tokenPath, 'stale']]) });
+    const existedAtWrite: boolean[] = [];
+    const write = mockExecutor.writeFile;
+    mockExecutor.writeFile = (path, content, options) => {
+      if (path === tokenPath) {
+        existedAtWrite.push(mockExecutor.fileExists(path));
+      }
+      write(path, content, options);
+    };
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-new' }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+    } finally {
+      restoreEnv();
+    }
+    assert.deepStrictEqual(existedAtWrite, [false]);
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.options?.mode, 0o600);
   });
 });
 
