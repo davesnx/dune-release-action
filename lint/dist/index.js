@@ -30605,7 +30605,7 @@ class ReleaseManager {
         catch (error) {
             core.warning(`Could not delete local tag ${tagName}: ${error.message}`);
         }
-        throw new Error(`Release failed - tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
+        core.error(`Tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
     }
     async runRelease(packages, changelogPath, duneConfig, toGithubReleases, toOpamRepository, includeSubmodules = false, opamRepository = { owner: 'ocaml', repo: 'opam-repository' }, buildDir, publishMessage, preamble, dryRun = false, draft = false) {
         let versionChangelogPath = null;

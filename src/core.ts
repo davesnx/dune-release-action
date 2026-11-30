@@ -272,7 +272,7 @@ export class ReleaseManager {
     this.lintPackages(packages);
   }
 
-  private deleteTag(): never {
+  private deleteTag(): void {
     const tagName = this.context.ref.replace('refs/tags/', '');
     this.info(`Attempting to delete tag ${tagName}`);
 
@@ -308,7 +308,7 @@ export class ReleaseManager {
       core.warning(`Could not delete local tag ${tagName}: ${error.message}`);
     }
 
-    throw new Error(`Release failed - tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
+    core.error(`Tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
   }
 
   async runRelease(

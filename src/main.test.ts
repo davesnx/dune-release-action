@@ -476,6 +476,29 @@ describe('Draft mode', () => {
   });
 });
 
+describe('Release failure', () => {
+  test('propagates the original error after deleting the tag', async () => {
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['dune-release --version', '2.0.0'],
+        ['git ls-remote --tags origin', 'abc\trefs/tags/v1.0.0'],
+        ['git tag -l', 'v1.0.0'],
+      ]),
+      execErrors: new Map([
+        ['dune-release publish', new Error("EACCES: permission denied, mkdir '/some/path'")],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext(), false, mockExecutor);
+
+    await assert.rejects(
+      manager.runRelease('pkg', null, createTestConfig(), true, false),
+      /EACCES: permission denied, mkdir '\/some\/path'/
+    );
+    assert.ok(mockExecutor.commands.includes('git push origin --delete v1.0.0'), `commands: ${mockExecutor.commands}`);
+    assert.ok(mockExecutor.commands.includes('git tag -d v1.0.0'), `commands: ${mockExecutor.commands}`);
+  });
+});
+
 describe('Lint mode', () => {
   test('runLint succeeds without tag or token, running dune-release directly', () => {
     const mockExecutor = createMockExecutor({
