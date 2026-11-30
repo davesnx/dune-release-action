@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
 import Fs from 'fs';
 import Path from 'path';
+import OS from 'os';
 import { DEFAULT_CHANGELOG_PATH } from './main';
 
 function createMockExecutor(overrides: Partial<{
@@ -149,51 +150,67 @@ describe('ReleaseManager', () => {
 });
 
 describe('Version extraction', () => {
+  async function dryRunVersion(ref: string): Promise<string | undefined> {
+    const outputFile = Path.join(OS.tmpdir(), `gh-output-${process.pid}-${Date.now()}`);
+    Fs.writeFileSync(outputFile, '');
+    const previous = process.env.GITHUB_OUTPUT;
+    process.env.GITHUB_OUTPUT = outputFile;
+    try {
+      const mockExecutor = createMockExecutor({
+        execResults: new Map([['dune-release --version', '2.0.0']])
+      });
+      const manager = new ReleaseManager(createTestContext({ ref }), false, mockExecutor);
+      await manager.runRelease('pkg', null, createTestConfig(), false, false, false, undefined, undefined, undefined, undefined, true);
+      const output = Fs.readFileSync(outputFile, 'utf-8');
+      return /^version<<(\S+)\n(.*)\n\1$/m.exec(output)?.[2];
+    } finally {
+      Fs.rmSync(outputFile, { force: true });
+      if (previous === undefined) {
+        delete process.env.GITHUB_OUTPUT;
+      } else {
+        process.env.GITHUB_OUTPUT = previous;
+      }
+    }
+  }
+
   test('extracts version from tag ref', async () => {
-    const mockExecutor = createMockExecutor({
-      execResults: new Map([
-        ['opam --version', '2.1.0'],
-        ['dune-release --version', '2.0.0'],
-        ['git ls-remote --tags origin', ''],
-        ['git config', ''],
-      ])
-    });
-
-    const context = createTestContext({ ref: 'refs/tags/v1.2.3' });
-    const manager = new ReleaseManager(context, false, mockExecutor);
-
-    assert.strictEqual(context.ref, 'refs/tags/v1.2.3');
+    assert.strictEqual(await dryRunVersion('refs/tags/v1.2.3'), 'v1.2.3');
   });
 
-  test('handles tag without v prefix', () => {
-    const context = createTestContext({ ref: 'refs/tags/1.2.3' });
-    const expectedVersion = context.ref.replace('refs/tags/', '');
-    assert.strictEqual(expectedVersion, '1.2.3');
+  test('handles tag without v prefix', async () => {
+    assert.strictEqual(await dryRunVersion('refs/tags/1.2.3'), '1.2.3');
   });
 
-  test('handles pre-release versions', () => {
-    const context = createTestContext({ ref: 'refs/tags/v2.0.0-beta.1' });
-    const expectedVersion = context.ref.replace('refs/tags/', '');
-    assert.strictEqual(expectedVersion, 'v2.0.0-beta.1');
+  test('handles pre-release versions', async () => {
+    assert.strictEqual(await dryRunVersion('refs/tags/v2.0.0-beta.1'), 'v2.0.0-beta.1');
+  });
+
+  test('rejects a ref that is not a tag', async () => {
+    await assert.rejects(
+      dryRunVersion('refs/heads/main'),
+      /Could not extract version: No valid git tag found in ref/
+    );
   });
 });
 
 describe('Git configuration', () => {
   test('configures git user and token', async () => {
     const mockExecutor = createMockExecutor({
-      execResults: new Map([
-        ['opam --version', '2.1.0'],
-        ['dune-release --version', '2.0.0'],
-        ['git ls-remote', ''],
-        ['git config', ''],
-      ])
+      execResults: new Map([['dune-release --version', '2.0.0']])
     });
 
-    const context = createTestContext();
-    const _manager = new ReleaseManager(context, false, mockExecutor);
+    const context = createTestContext({ token: 'secret-token-123' });
+    const manager = new ReleaseManager(context, false, mockExecutor);
+    await manager.runRelease('pkg', null, createTestConfig(), false, false, false, undefined, undefined, undefined, undefined, true);
 
-    const gitConfigUrl = `https://x-access-token:${context.token}@github.com/`;
-    assert.ok(gitConfigUrl.includes(context.token));
+    const gitConfigCommands = mockExecutor.commands.filter(c => c.startsWith('git config'));
+    const url = 'https://x-access-token:secret-token-123@github.com/';
+    assert.deepStrictEqual(gitConfigCommands, [
+      'git config --global user.name "GitHub Actions"',
+      'git config --global user.email "actions@github.com"',
+      `git config --global url."${url}".insteadOf "https://github.com/"`,
+      `git config --global url."${url}".insteadOf "git@github.com:"`
+    ]);
   });
 });
 
