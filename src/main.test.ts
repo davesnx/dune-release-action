@@ -1,11 +1,11 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
+import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, addGitConfigEnv, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
 import Fs from 'fs';
+import OS from 'os';
 import Path from 'path';
 import { DEFAULT_CHANGELOG_PATH } from './main';
 
-// Mock executor for testing
 function createMockExecutor(overrides: Partial<{
   execResults: Map<string, string>;
   execErrors: Map<string, Error>;
@@ -33,14 +33,12 @@ function createMockExecutor(overrides: Partial<{
     exec(command: string, _options?: { silent?: boolean }): string {
       mock.commands.push(command);
 
-      // Check for specific error responses
       for (const [pattern, error] of execErrors) {
         if (command.includes(pattern)) {
           throw error;
         }
       }
 
-      // Check for specific success responses
       for (const [pattern, result] of execResults) {
         if (command.includes(pattern)) {
           return result;
@@ -89,11 +87,6 @@ function createMockExecutor(overrides: Partial<{
   return mock;
 }
 
-// createMockExecutor matches commands with command.includes(pattern), which can't fail
-// one candidate without also failing another that contains it as a substring (e.g.
-// 'opam exec -- dune-release --version' contains 'dune-release --version'), so
-// dependency-resolution tests match commands exactly instead. `commands` is passed in
-// so a throwing call still leaves the caller with everything recorded up to the failure.
 function createExactMatchExecutor(opts: { failing: string[]; duneLock?: boolean }, commands: string[] = []): Executor {
   return {
     exec(command: string): string {
@@ -111,6 +104,30 @@ function createExactMatchExecutor(opts: { failing: string[]; duneLock?: boolean 
     chdir: () => {},
     cwd: () => '/workspace'
   };
+}
+
+function saveGitConfigEnv(): () => void {
+  const isGitConfigKey = (key: string) => key.startsWith('GIT_CONFIG_');
+  const saved = Object.entries(process.env).filter(([key]) => isGitConfigKey(key));
+  return () => {
+    for (const key of Object.keys(process.env).filter(isGitConfigKey)) {
+      delete process.env[key];
+    }
+    for (const [key, value] of saved) {
+      process.env[key] = value;
+    }
+  };
+}
+
+function gitConfigValues(env: NodeJS.ProcessEnv, key: string): string[] {
+  const count = Number(env.GIT_CONFIG_COUNT);
+  const values: string[] = [];
+  for (let i = 0; i < count; i++) {
+    if (env[`GIT_CONFIG_KEY_${i}`] === key) {
+      values.push(env[`GIT_CONFIG_VALUE_${i}`]!);
+    }
+  }
+  return values;
 }
 
 function createTestContext(overrides: Partial<GitHubContext> = {}): GitHubContext {
@@ -131,10 +148,6 @@ function createTestConfig(overrides: Partial<ReleaseConfig> = {}): ReleaseConfig
     ...overrides
   };
 }
-
-// ============================================================================
-// ReleaseManager Constructor Tests
-// ============================================================================
 
 describe('ReleaseManager', () => {
   describe('constructor', () => {
@@ -160,10 +173,6 @@ describe('ReleaseManager', () => {
   });
 });
 
-// ============================================================================
-// Version Extraction Tests
-// ============================================================================
-
 describe('Version extraction', () => {
   test('extracts version from tag ref', async () => {
     const mockExecutor = createMockExecutor({
@@ -178,8 +187,6 @@ describe('Version extraction', () => {
     const context = createTestContext({ ref: 'refs/tags/v1.2.3' });
     const manager = new ReleaseManager(context, false, mockExecutor);
 
-    // We can't directly test extractVersion since it's private,
-    // but we can verify the ref is correctly stored
     assert.strictEqual(context.ref, 'refs/tags/v1.2.3');
   });
 
@@ -196,10 +203,6 @@ describe('Version extraction', () => {
   });
 });
 
-// ============================================================================
-// Git Configuration Tests
-// ============================================================================
-
 describe('Git configuration', () => {
   test('configures git user and token', async () => {
     const mockExecutor = createMockExecutor({
@@ -214,14 +217,13 @@ describe('Git configuration', () => {
     const context = createTestContext();
     const _manager = new ReleaseManager(context, false, mockExecutor);
 
-    // Verify the git config commands will use the token
     const gitConfigUrl = `https://x-access-token:${context.token}@github.com/`;
     assert.ok(gitConfigUrl.includes(context.token));
   });
 
   test('never puts the token on a command line or in logs, and passes it via env', async () => {
     const token = 'ghp_SuperSecretToken123';
-    const savedEnv = { ...process.env };
+    const restoreEnv = saveGitConfigEnv();
     const logged: string[] = [];
     const savedWrite = process.stdout.write.bind(process.stdout);
     (process.stdout as any).write = (chunk: any) => {
@@ -234,7 +236,6 @@ describe('Git configuration', () => {
         ['dune-release --version', '2.0.0'],
         ['git ls-remote', ''],
       ]),
-      // Force `git config` and the release to fail, so every error path runs
       execErrors: new Map([
         ['git config', new Error(`fatal: could not lock config file`)],
       ])
@@ -255,22 +256,16 @@ describe('Git configuration', () => {
         assert.ok(!command.includes(token), `command must not contain the token: ${command}`);
       }
       assert.ok(!logged.join('').includes(token), 'logs must not contain the token');
-      const count = Number(process.env.GIT_CONFIG_COUNT);
-      const values: string[] = [];
-      for (let i = 0; i < count; i++) {
-        if (process.env[`GIT_CONFIG_KEY_${i}`] === `url.https://x-access-token:${token}@github.com/.insteadOf`) {
-          values.push(process.env[`GIT_CONFIG_VALUE_${i}`]!);
-        }
-      }
+      const values = gitConfigValues(process.env, `url.https://x-access-token:${token}@github.com/.insteadOf`);
       assert.deepStrictEqual(values, ['https://github.com/', 'git@github.com:']);
     } finally {
-      process.env = savedEnv;
+      restoreEnv();
     }
   });
 
   test('redacts the token from failing command output', async () => {
     const token = 'ghp_AnotherSecret456';
-    const savedEnv = { ...process.env };
+    const restoreEnv = saveGitConfigEnv();
     const savedWrite = process.stdout.write.bind(process.stdout);
     const logged: string[] = [];
     (process.stdout as any).write = (chunk: any) => { logged.push(String(chunk)); return true; };
@@ -293,18 +288,131 @@ describe('Git configuration', () => {
       thrown = error;
     } finally {
       (process.stdout as any).write = savedWrite;
-      process.env = savedEnv;
+      restoreEnv();
     }
     assert.ok(thrown);
     assert.ok(!thrown!.message.includes(token));
     assert.ok(logged.join('').includes('x-access-token:***@github.com'));
     assert.ok(!logged.join('').includes(token));
   });
+
+  test('exposes the token to git only through GIT_CONFIG_* when configuration succeeds', async () => {
+    const token = 'ghp_SuccessPathToken789';
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['dune-release --version', '2.0.0'],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext({ token }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+      assert.ok(mockExecutor.commands.some(command => command.includes('git config --global user.name')));
+      assert.deepStrictEqual(
+        gitConfigValues(process.env, `url.https://x-access-token:${token}@github.com/.insteadOf`),
+        ['https://github.com/', 'git@github.com:']
+      );
+      for (const command of mockExecutor.commands) {
+        assert.ok(!command.includes(token), `command must not contain the token: ${command}`);
+      }
+    } finally {
+      restoreEnv();
+    }
+  });
+
+  test('addGitConfigEnv starts at index 0 without GIT_CONFIG_COUNT', () => {
+    const env: NodeJS.ProcessEnv = {};
+    addGitConfigEnv(env, [['a.b', 'one'], ['c.d', 'two']]);
+    assert.deepStrictEqual(env, {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'a.b',
+      GIT_CONFIG_VALUE_0: 'one',
+      GIT_CONFIG_KEY_1: 'c.d',
+      GIT_CONFIG_VALUE_1: 'two'
+    });
+  });
+
+  test('addGitConfigEnv appends after an existing count', () => {
+    const env: NodeJS.ProcessEnv = {
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'x.y',
+      GIT_CONFIG_VALUE_0: 'kept'
+    };
+    addGitConfigEnv(env, [['a.b', 'one']]);
+    assert.deepStrictEqual(env, {
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'x.y',
+      GIT_CONFIG_VALUE_0: 'kept',
+      GIT_CONFIG_KEY_1: 'a.b',
+      GIT_CONFIG_VALUE_1: 'one'
+    });
+  });
+
+  for (const invalid of ['abc', '-3', '']) {
+    test(`addGitConfigEnv treats count ${JSON.stringify(invalid)} as 0`, () => {
+      const env: NodeJS.ProcessEnv = { GIT_CONFIG_COUNT: invalid };
+      addGitConfigEnv(env, [['a.b', 'one']]);
+      assert.deepStrictEqual(env, {
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: 'a.b',
+        GIT_CONFIG_VALUE_0: 'one'
+      });
+    });
+  }
 });
 
-// ============================================================================
-// Dune-release Config Setup Tests
-// ============================================================================
+describe('Token file', () => {
+  const tokenPath = Path.join(OS.homedir(), '.config', 'dune', 'github.token');
+
+  test('is removed after a successful run', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({});
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-success' }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+    } finally {
+      restoreEnv();
+    }
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.content, 'tok-success');
+    assert.strictEqual(mockExecutor.fileExists(tokenPath), false);
+  });
+
+  test('is removed after a failed run', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({
+      execErrors: new Map([['git clone', new Error('clone failed')]])
+    });
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-failure' }), false, mockExecutor);
+    try {
+      await assert.rejects(manager.runRelease('pkg', null, createTestConfig(), true, true));
+    } finally {
+      restoreEnv();
+    }
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.content, 'tok-failure');
+    assert.strictEqual(mockExecutor.fileExists(tokenPath), false);
+  });
+
+  test('is replaced rather than overwritten, so it gets mode 0600', async () => {
+    const restoreEnv = saveGitConfigEnv();
+    const mockExecutor = createMockExecutor({ files: new Map([[tokenPath, 'stale']]) });
+    const existedAtWrite: boolean[] = [];
+    const write = mockExecutor.writeFile;
+    mockExecutor.writeFile = (path, content, options) => {
+      if (path === tokenPath) {
+        existedAtWrite.push(mockExecutor.fileExists(path));
+      }
+      write(path, content, options);
+    };
+    const manager = new ReleaseManager(createTestContext({ token: 'tok-new' }), false, mockExecutor);
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true, false, undefined, undefined, undefined, undefined, true);
+    } finally {
+      restoreEnv();
+    }
+    assert.deepStrictEqual(existedAtWrite, [false]);
+    assert.strictEqual(mockExecutor.writtenFiles.get(tokenPath)?.options?.mode, 0o600);
+  });
+});
 
 describe('Dune-release config setup', () => {
   test('config content format is correct', () => {
@@ -320,10 +428,6 @@ local: ${config.local}
   });
 });
 
-// ============================================================================
-// Dependency Check Tests
-// ============================================================================
-
 describe('Dependency checks', () => {
   test('dependencies list includes opam and dune-release', () => {
     const expectedDeps = ['opam', 'dune-release'];
@@ -331,10 +435,6 @@ describe('Dependency checks', () => {
     assert.ok(expectedDeps.includes('dune-release'));
   });
 });
-
-// ============================================================================
-// Tag Validation Tests
-// ============================================================================
 
 describe('Tag validation', () => {
   test('parses tag name from ref correctly', () => {
@@ -355,10 +455,6 @@ describe('Tag validation', () => {
     assert.strictEqual(tagExists, false);
   });
 });
-
-// ============================================================================
-// Executor Mock Tests
-// ============================================================================
 
 describe('Mock executor', () => {
   test('tracks executed commands', () => {
@@ -466,10 +562,6 @@ describe('Mock executor', () => {
   });
 });
 
-// ============================================================================
-// URL Construction Tests
-// ============================================================================
-
 describe('URL construction', () => {
   test('constructs GitHub release URL correctly', () => {
     const repository = 'davesnx/dune-release-action';
@@ -503,10 +595,6 @@ describe('URL construction', () => {
   });
 });
 
-// ============================================================================
-// Dry-run Mode Tests
-// ============================================================================
-
 describe('Dry-run mode', () => {
   test('dry-run flag is parsed correctly', () => {
     const dryRunInput: string = 'true';
@@ -526,10 +614,6 @@ describe('Dry-run mode', () => {
     assert.strictEqual(dryRun, false);
   });
 });
-
-// ============================================================================
-// Opam PR Message Tests
-// ============================================================================
 
 describe('Opam PR message', () => {
   test('composes preamble with changelog content', () => {
@@ -557,10 +641,6 @@ describe('Opam PR message', () => {
     assert.strictEqual(shellQuote('line "one"\nline two'), "'line \"one\"\nline two'");
   });
 });
-
-// ============================================================================
-// Draft Mode Tests
-// ============================================================================
 
 describe('Draft mode', () => {
   async function runReleaseWith(draft: boolean): Promise<string[]> {
@@ -595,10 +675,6 @@ describe('Draft mode', () => {
     assert.ok(!findCommand(commands, 'opam submit').includes('--draft'));
   });
 });
-
-// ============================================================================
-// Lint Mode Tests
-// ============================================================================
 
 describe('Lint mode', () => {
   test('runLint succeeds without tag or token, running dune-release directly', () => {
@@ -709,10 +785,6 @@ describe('Lint mode', () => {
   });
 });
 
-// ============================================================================
-// Package Input Parsing Tests
-// ============================================================================
-
 describe('Package input parsing', () => {
   test('defaults changelog path to CHANGES.md', () => {
     assert.strictEqual(DEFAULT_CHANGELOG_PATH, './CHANGES.md');
@@ -746,10 +818,6 @@ describe('Package input parsing', () => {
   });
 });
 
-// ============================================================================
-// Opam Repository Input Parsing Tests
-// ============================================================================
-
 describe('Opam repository input parsing', () => {
   test('parses owner/repo format', () => {
     const opamRepositoryInput = 'ocaml/opam-repository';
@@ -771,14 +839,9 @@ describe('Opam repository input parsing', () => {
     const opamRepositoryInput = 'invalid-format';
     const [opamOwner, opamRepo] = opamRepositoryInput.split('/');
 
-    // This should be detected as invalid
     assert.ok(!opamOwner || !opamRepo || opamRepo === undefined);
   });
 });
-
-// ============================================================================
-// Action Metadata Tests
-// ============================================================================
 
 describe('Action metadata', () => {
   test('declares the changelog input default', () => {
@@ -794,10 +857,6 @@ describe('Action metadata', () => {
     assert.match(actionYml, /\n  draft:\n(?: {4}.*\n)*? {4}default: 'false'\n/);
   });
 });
-
-// ============================================================================
-// Error Message Patterns Tests
-// ============================================================================
 
 describe('Error message detection', () => {
   test('detects workflow scope error', () => {
