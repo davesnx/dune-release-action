@@ -248,10 +248,7 @@ export class ReleaseManager {
     const upstreamUrl = `https://github.com/${opamRepository.owner}/${opamRepository.repo}.git`;
 
     const gitDir = Path.dirname(localPath);
-    try {
-      this.executor.mkdirSync(gitDir, { recursive: true });
-    } catch (error: any) {
-    }
+    this.executor.mkdirSync(gitDir, { recursive: true });
 
     this.exec(`git clone --depth 1 ${upstreamUrl} ${localPath}`);
     this.info(`Cloned ${upstreamUrl} to ${localPath}`);
