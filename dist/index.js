@@ -30358,6 +30358,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.ReleaseManager = exports.defaultExecutor = void 0;
+exports.addGitConfigEnv = addGitConfigEnv;
 exports.shellQuote = shellQuote;
 exports.composeOpamPrMessage = composeOpamPrMessage;
 exports.parsePackagesInput = parsePackagesInput;
@@ -30400,6 +30401,16 @@ exports.defaultExecutor = {
         return process.cwd();
     }
 };
+function addGitConfigEnv(env, entries) {
+    const parsed = Number.parseInt(env.GIT_CONFIG_COUNT ?? '', 10);
+    let count = Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+    for (const [key, value] of entries) {
+        env[`GIT_CONFIG_KEY_${count}`] = key;
+        env[`GIT_CONFIG_VALUE_${count}`] = value;
+        count++;
+    }
+    env.GIT_CONFIG_COUNT = String(count);
+}
 function shellQuote(value) {
     return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -30432,6 +30443,7 @@ class ReleaseManager {
     context;
     verbose;
     executor;
+    gitCredentialsConfigured = false;
     duneReleasePrefix = 'dune-release';
     constructor(context, verbose = false, executor = exports.defaultExecutor) {
         this.context = context;
@@ -30445,16 +30457,31 @@ class ReleaseManager {
     }
     exec(command, options = {}) {
         if (!options.silent) {
-            this.info(`> ${command}`);
+            this.info(`> ${this.redact(command)}`);
         }
         try {
             return this.executor.exec(command, { silent: options.silent });
         }
         catch (error) {
-            const message = `Command failed: ${command}\n${error.message}`;
+            const message = this.redact(`Command failed: ${command}\n${error.message}`);
             core.error(message);
             throw new Error(message);
         }
+    }
+    redact(text) {
+        const token = this.context.token;
+        return token ? text.split(token).join('***') : text;
+    }
+    configureGitCredentials() {
+        if (this.gitCredentialsConfigured) {
+            return;
+        }
+        const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
+        addGitConfigEnv(process.env, [
+            [`url.${gitConfig}.insteadOf`, 'https://github.com/'],
+            [`url.${gitConfig}.insteadOf`, 'git@github.com:']
+        ]);
+        this.gitCredentialsConfigured = true;
     }
     validateNewTag() {
         core.startGroup('Validating tag');
@@ -30520,9 +30547,7 @@ class ReleaseManager {
         try {
             this.exec('git config --global user.name "GitHub Actions"');
             this.exec('git config --global user.email "actions@github.com"');
-            const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
-            this.exec(`git config --global url."${gitConfig}".insteadOf "https://github.com/"`);
-            this.exec(`git config --global url."${gitConfig}".insteadOf "git@github.com:"`);
+            this.configureGitCredentials();
             this.info('Git configuration completed');
         }
         catch (error) {
@@ -30531,6 +30556,20 @@ class ReleaseManager {
         }
         core.endGroup();
     }
+    tokenFilePath() {
+        return path_1.default.join(os_1.default.homedir(), '.config', 'dune', 'github.token');
+    }
+    removeTokenFile() {
+        const tokenPath = this.tokenFilePath();
+        try {
+            if (this.executor.fileExists(tokenPath)) {
+                this.executor.unlinkSync(tokenPath);
+            }
+        }
+        catch (error) {
+            core.warning(`Could not remove GitHub token file: ${this.redact(error.message)}`);
+        }
+    }
     setupDuneReleaseConfig(config) {
         core.startGroup('Setting up dune-release configuration');
         try {
@@ -30538,7 +30577,10 @@ class ReleaseManager {
             this.executor.mkdirSync(configDir, { recursive: true });
             const configContent = `user: ${config.user}\nremote: ${config.remote}\nlocal: ${config.local}\n`;
             this.executor.writeFile(path_1.default.join(configDir, 'release.yml'), configContent);
-            const tokenPath = path_1.default.join(configDir, 'github.token');
+            const tokenPath = this.tokenFilePath();
+            if (this.executor.fileExists(tokenPath)) {
+                this.executor.unlinkSync(tokenPath);
+            }
             this.executor.writeFile(tokenPath, this.context.token, { mode: 0o600 });
             this.info(`GitHub token file created at ${tokenPath}`);
             this.info('dune-release configuration created');
@@ -30574,9 +30616,7 @@ class ReleaseManager {
     deleteTag() {
         const tagName = this.context.ref.replace('refs/tags/', '');
         this.info(`Attempting to delete tag ${tagName}`);
-        const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
-        this.exec(`git config --global url."${gitConfig}".insteadOf "https://github.com/"`, { silent: true });
-        this.exec(`git config --global url."${gitConfig}".insteadOf "git@github.com:"`, { silent: true });
+        this.configureGitCredentials();
         try {
             const remoteTags = this.exec('git ls-remote --tags origin', { silent: true });
             const remoteTagExists = remoteTags.includes(`refs/tags/${tagName}`);
@@ -30857,6 +30897,7 @@ class ReleaseManager {
             throw error;
         }
         finally {
+            this.removeTokenFile();
             if (versionChangelogPath && this.executor.fileExists(versionChangelogPath)) {
                 try {
                     this.executor.unlinkSync(versionChangelogPath);
@@ -30950,6 +30991,7 @@ const parseInput = () => {
     const changelogInput = core.getInput('changelog').trim();
     const changelogPath = changelogInput || exports.DEFAULT_CHANGELOG_PATH;
     const token = core.getInput('github-token', { required: true });
+    core.setSecret(token);
     const toOpamRepository = core.getInput('to-opam-repository') !== 'false';
     const toGithubReleases = core.getInput('to-github-releases') !== 'false';
     const verbose = core.getInput('verbose') === 'true';

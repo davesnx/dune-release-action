@@ -68,6 +68,17 @@ export const defaultExecutor: Executor = {
   }
 };
 
+export function addGitConfigEnv(env: NodeJS.ProcessEnv, entries: Array<[string, string]>): void {
+  const parsed = Number.parseInt(env.GIT_CONFIG_COUNT ?? '', 10);
+  let count = Number.isInteger(parsed) && parsed > 0 ? parsed : 0;
+  for (const [key, value] of entries) {
+    env[`GIT_CONFIG_KEY_${count}`] = key;
+    env[`GIT_CONFIG_VALUE_${count}`] = value;
+    count++;
+  }
+  env.GIT_CONFIG_COUNT = String(count);
+}
+
 export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
@@ -103,6 +114,7 @@ export class ReleaseManager {
   private context: GitHubContext;
   private verbose: boolean;
   private executor: Executor;
+  private gitCredentialsConfigured: boolean = false;
   private duneReleasePrefix: string = 'dune-release';
 
   constructor(context: GitHubContext, verbose: boolean = false, executor: Executor = defaultExecutor) {
@@ -119,16 +131,33 @@ export class ReleaseManager {
 
   private exec(command: string, options: { silent?: boolean } = {}): string {
     if (!options.silent) {
-      this.info(`> ${command}`);
+      this.info(`> ${this.redact(command)}`);
     }
 
     try {
       return this.executor.exec(command, { silent: options.silent });
     } catch (error: any) {
-      const message = `Command failed: ${command}\n${error.message}`;
+      const message = this.redact(`Command failed: ${command}\n${error.message}`);
       core.error(message);
       throw new Error(message);
     }
+  }
+
+  private redact(text: string): string {
+    const token = this.context.token;
+    return token ? text.split(token).join('***') : text;
+  }
+
+  private configureGitCredentials(): void {
+    if (this.gitCredentialsConfigured) {
+      return;
+    }
+    const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
+    addGitConfigEnv(process.env, [
+      [`url.${gitConfig}.insteadOf`, 'https://github.com/'],
+      [`url.${gitConfig}.insteadOf`, 'git@github.com:']
+    ]);
+    this.gitCredentialsConfigured = true;
   }
 
   private validateNewTag(): void {
@@ -205,9 +234,7 @@ export class ReleaseManager {
       this.exec('git config --global user.name "GitHub Actions"');
       this.exec('git config --global user.email "actions@github.com"');
 
-      const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
-      this.exec(`git config --global url."${gitConfig}".insteadOf "https://github.com/"`);
-      this.exec(`git config --global url."${gitConfig}".insteadOf "git@github.com:"`);
+      this.configureGitCredentials();
 
       this.info('Git configuration completed');
     } catch (error: any) {
@@ -216,6 +243,21 @@ export class ReleaseManager {
     }
 
     core.endGroup();
+  }
+
+  private tokenFilePath(): string {
+    return Path.join(OS.homedir(), '.config', 'dune', 'github.token');
+  }
+
+  private removeTokenFile(): void {
+    const tokenPath = this.tokenFilePath();
+    try {
+      if (this.executor.fileExists(tokenPath)) {
+        this.executor.unlinkSync(tokenPath);
+      }
+    } catch (error: any) {
+      core.warning(`Could not remove GitHub token file: ${this.redact(error.message)}`);
+    }
   }
 
   private setupDuneReleaseConfig(config: ReleaseConfig): void {
@@ -229,7 +271,10 @@ export class ReleaseManager {
 
       this.executor.writeFile(Path.join(configDir, 'release.yml'), configContent);
 
-      const tokenPath = Path.join(configDir, 'github.token');
+      const tokenPath = this.tokenFilePath();
+      if (this.executor.fileExists(tokenPath)) {
+        this.executor.unlinkSync(tokenPath);
+      }
       this.executor.writeFile(tokenPath, this.context.token, { mode: 0o600 });
       this.info(`GitHub token file created at ${tokenPath}`);
 
@@ -276,9 +321,7 @@ export class ReleaseManager {
     const tagName = this.context.ref.replace('refs/tags/', '');
     this.info(`Attempting to delete tag ${tagName}`);
 
-    const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
-    this.exec(`git config --global url."${gitConfig}".insteadOf "https://github.com/"`, { silent: true });
-    this.exec(`git config --global url."${gitConfig}".insteadOf "git@github.com:"`, { silent: true });
+    this.configureGitCredentials();
 
     try {
       const remoteTags = this.exec('git ls-remote --tags origin', { silent: true });
@@ -589,6 +632,7 @@ export class ReleaseManager {
       }
       throw error;
     } finally {
+      this.removeTokenFile();
       if (versionChangelogPath && this.executor.fileExists(versionChangelogPath)) {
         try {
           this.executor.unlinkSync(versionChangelogPath);
