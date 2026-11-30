@@ -293,10 +293,7 @@ export class ReleaseManager {
     const upstreamUrl = `https://github.com/${opamRepository.owner}/${opamRepository.repo}.git`;
 
     const gitDir = Path.dirname(localPath);
-    try {
-      this.executor.mkdirSync(gitDir, { recursive: true });
-    } catch (error: any) {
-    }
+    this.executor.mkdirSync(gitDir, { recursive: true });
 
     this.exec(`git clone --depth 1 ${upstreamUrl} ${localPath}`);
     this.info(`Cloned ${upstreamUrl} to ${localPath}`);
@@ -320,7 +317,7 @@ export class ReleaseManager {
     this.lintPackages(packages);
   }
 
-  private deleteTag(): never {
+  private deleteTag(): void {
     const tagName = this.context.ref.replace('refs/tags/', '');
     this.info(`Attempting to delete tag ${tagName}`);
 
@@ -354,7 +351,7 @@ export class ReleaseManager {
       core.warning(`Could not delete local tag ${tagName}: ${error.message}`);
     }
 
-    throw new Error(`Release failed - tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
+    core.error(`Tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
   }
 
   async runRelease(

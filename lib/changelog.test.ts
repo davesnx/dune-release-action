@@ -30,12 +30,7 @@ function createTestFile(content: string): string {
 
 function cleanupTestFiles(): void {
   for (const file of testFiles) {
-    try {
-      if (Fs.existsSync(file)) {
-        Fs.unlinkSync(file);
-      }
-    } catch {
-    }
+    Fs.rmSync(file, { force: true });
   }
   testFiles.length = 0;
 }
@@ -158,8 +153,15 @@ describe('parseChangelog', () => {
     const entries = parseChangelog(testFile);
 
     assert.strictEqual(entries.length, 4);
-    assert.strictEqual(entries[0].date, '2025-12-31');
-    assert.strictEqual(entries[3].date, undefined);
+    assert.deepStrictEqual(
+      entries.map(e => [e.version, e.date]),
+      [
+        ['1.3.0', '2025-12-31'],
+        ['1.2.0', '2025/06/15'],
+        ['1.1.0', 'Jan 1, 2025'],
+        ['1.0.0', undefined]
+      ]
+    );
   });
 
   test('handles file with only title', () => {
@@ -230,7 +232,11 @@ This is a changelog for my project.
 - Extra spaces
 `);
     const entries = parseChangelog(testFile);
-    assert.ok(entries.length >= 0);
+    assert.deepStrictEqual(entries, [
+      { version: 'unreleased', content: '##v1.0.0\n\n- Missing space after ##' },
+      { version: '0.9.0', date: '2025-01-01', content: '- Missing space before date' },
+      { version: '0.8.0', date: undefined, content: '- Extra spaces' }
+    ]);
   });
 
   test('parses two-segment versions (e.g., 0.11)', () => {
@@ -1118,7 +1124,7 @@ describe('getUnreleasedContent', () => {
 - Feature
 `);
     const unreleased = getUnreleasedContent(testFile);
-    assert.ok(unreleased === null || unreleased?.trim() === '');
+    assert.strictEqual(unreleased, '');
   });
 
   test('handles custom unreleased header', () => {
@@ -1349,7 +1355,7 @@ describe('Edge Cases and Error Handling', () => {
     const testFile = createTestFile(content);
 
     const entries = parseChangelog(testFile);
-    assert.ok(entries.length >= 1);
+    assert.deepStrictEqual(entries.map(e => e.version), ['unreleased', '1.0.0']);
 
     addToUnreleased(testFile, [{ message: 'New', author: 'user' }]);
     const result = Fs.readFileSync(testFile, 'utf-8');
@@ -1361,7 +1367,7 @@ describe('Edge Cases and Error Handling', () => {
     const testFile = createTestFile(content);
 
     const entries = parseChangelog(testFile);
-    assert.ok(Array.isArray(entries));
+    assert.deepStrictEqual(entries, []);
   });
 
   test('handles file with no trailing newline', () => {
@@ -1440,7 +1446,7 @@ Some content here
     const entries = parseChangelog(testFile);
     const validation = validateChangelog(testFile, '1.0.0');
 
-    assert.ok(Array.isArray(entries));
+    assert.deepStrictEqual(entries, []);
     assert.strictEqual(validation.valid, false);
   });
 
