@@ -7,7 +7,7 @@ branding:
 
 inputs:
   packages:
-    description: 'Package name(s) to lint. Supports: single package, YAML list, JSON array, or comma-separated string'
+    description: 'Package name(s) to lint. Supports: single package, one package per line, JSON array, or comma-separated string'
     required: true
 
 outputs:
@@ -15,5 +15,5 @@ outputs:
     description: 'Status of the lint run (success/failed)'
 
 runs:
-  using: 'node20'
+  using: 'node24'
   main: 'dist/index.js'

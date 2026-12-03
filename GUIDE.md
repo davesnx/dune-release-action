@@ -4,10 +4,9 @@ A practical guide to releasing OCaml packages with `dune-release-action`.
 
 ## Requisites: the workflow
 
-The release workflow (for example: `.github/workflow/ci.yml`) should trigger on:
+The release workflow (for example: `.github/workflows/ci.yml`) should trigger on:
 
 - **Tag push** — release whenever you push a tag
-- **Manually** — useful for testing or re-running failed releases
 
 If you have a separate CI workflow for builds/tests, you can also wait for it to complete before releasing.
 
@@ -16,16 +15,6 @@ on:
   push:
     tags:
       - '*' # Triggers on any tag (e.g., 1.0.0, v2.1.0)
-  workflow_dispatch: # Allow manual trigger
-    inputs:
-      tag:
-        description: 'Tag to release'
-        required: true
-        type: string
-      dry_run:
-        description: 'Dry run (no GitHub release or opam submission)'
-        type: boolean
-        default: false
 ```
 
 If you have a separate workflow, you can wait for it to complete before releasing:

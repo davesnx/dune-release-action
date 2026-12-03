@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Boolean inputs accept `true`, `True`, `TRUE`, `false`, `False` and `FALSE`. An empty value means the default and any other text fails the run [@davesnx](https://github.com/davesnx)
+- Use `<user>/<repository name of the opam-repository input>` as the fork for the opam PR, `<user>/opam-repository` by default [@davesnx](https://github.com/davesnx)
+- Remove the hidden `opam-repo-local` input [@davesnx](https://github.com/davesnx)
+- Remove the release tracking commit, which never ran on a tag checkout [@davesnx](https://github.com/davesnx)
+- Set the git identity and the token through `GIT_CONFIG_*` environment variables for the publish steps only, and no longer run `git config --global` [@davesnx](https://github.com/davesnx)
+- Match a changelog heading `## 1.0.0` with tag `1.0` during extraction too, as validation already did [@davesnx](https://github.com/davesnx)
+- Clone opam-repository only when submitting to opam, into a new temporary directory, so a dry run no longer clones it and a rerun on the same runner no longer fails [@davesnx](https://github.com/davesnx)
+- Run the lint action on Node.js 24 instead of Node.js 20 [@davesnx](https://github.com/davesnx)
+
 ## v0.8.0
 
 - Fix command injection through the tag name: commands now run without a shell, so tag names, branch names, changelog paths and messages reach `git` and `dune-release` as plain arguments [@davesnx](https://github.com/davesnx)
