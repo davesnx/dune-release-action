@@ -295,14 +295,14 @@ export class ReleaseManager {
     const gitDir = Path.dirname(localPath);
     this.executor.mkdirSync(gitDir, { recursive: true });
 
-    this.exec(`git clone --depth 1 ${upstreamUrl} ${localPath}`);
+    this.exec(`git clone --depth 1 ${shellQuote(upstreamUrl)} ${shellQuote(localPath)}`);
     this.info(`Cloned ${upstreamUrl} to ${localPath}`);
 
     core.endGroup();
   }
 
   private runDuneRelease(command: string, args: string[] = []): void {
-    const fullCommand = `${this.duneReleasePrefix} ${command} ${args.join(' ')}`;
+    const fullCommand = `${this.duneReleasePrefix} ${command} ${args.map(shellQuote).join(' ')}`;
     this.exec(fullCommand);
   }
 
@@ -328,7 +328,7 @@ export class ReleaseManager {
       const remoteTagExists = remoteTags.includes(`refs/tags/${tagName}`);
 
       if (remoteTagExists) {
-        this.exec(`git push origin --delete ${tagName}`);
+        this.exec(`git push origin --delete ${shellQuote(tagName)}`);
         this.info(`Remote tag ${tagName} deleted`);
       } else {
         this.info(`Remote tag ${tagName} does not exist, skipping deletion`);
@@ -342,7 +342,7 @@ export class ReleaseManager {
       const localTagExists = localTags.split('\n').includes(tagName);
 
       if (localTagExists) {
-        this.exec(`git tag -d ${tagName}`, { silent: true });
+        this.exec(`git tag -d ${shellQuote(tagName)}`, { silent: true });
         this.info(`Local tag ${tagName} deleted`);
       } else {
         this.info(`Local tag ${tagName} does not exist, skipping deletion`);
@@ -480,7 +480,7 @@ export class ReleaseManager {
             publishArgs.push(`--build-dir=${buildDir}`);
           }
           if (publishMessage) {
-            publishArgs.push(`--message=${shellQuote(publishMessage)}`);
+            publishArgs.push(`--message=${publishMessage}`);
           }
           if (draft) {
             publishArgs.push('--draft');
@@ -544,7 +544,7 @@ export class ReleaseManager {
                 core.warning(`Could not read changelog for opam PR message, using preamble only: ${error.message}`);
               }
             }
-            opamSubmitArgs.push(`--message=${shellQuote(composeOpamPrMessage(preamble, changelogContent))}`);
+            opamSubmitArgs.push(`--message=${composeOpamPrMessage(preamble, changelogContent)}`);
           }
           opamSubmitArgs.push(`--opam-repo=${opamRepository.owner}/${opamRepository.repo}`);
           opamSubmitArgs.push(`--remote-repo=git@github.com:${effectiveUser}/opam-repository`);
@@ -594,10 +594,10 @@ export class ReleaseManager {
             if (currentBranch === 'HEAD') {
               this.info('Running on detached HEAD (tag), skipping commit creation');
             } else {
-              this.exec(`git commit --allow-empty -m "${commitMessage.trim()}"`);
+              this.exec(`git commit --allow-empty -m ${shellQuote(commitMessage.trim())}`);
               this.info('Created commit with release information');
 
-              this.exec(`git push origin ${currentBranch}`);
+              this.exec(`git push origin ${shellQuote(currentBranch)}`);
               this.info(`Pushed release tracking commit to ${currentBranch}`);
             }
 

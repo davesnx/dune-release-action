@@ -684,15 +684,15 @@ describe('Draft mode', () => {
   test('passes --draft to publish and skips the opam PR when enabled', async () => {
     const commands = await runReleaseWith(true);
 
-    assert.ok(findCommand(commands, 'publish').includes(' --draft'));
-    assert.ok(!commands.some(c => c.startsWith('dune-release opam submit ')), `opam submit was run: ${commands}`);
+    assert.ok(findCommand(commands, 'publish').includes(" '--draft'"));
+    assert.ok(!commands.some(c => c.startsWith("dune-release opam 'submit' ")), `opam submit was run: ${commands}`);
   });
 
   test('does not pass --draft by default', async () => {
     const commands = await runReleaseWith(false);
 
     assert.ok(!findCommand(commands, 'publish').includes('--draft'));
-    assert.ok(!findCommand(commands, 'opam submit').includes('--draft'));
+    assert.ok(!findCommand(commands, "opam 'submit'").includes('--draft'));
   });
 });
 
@@ -718,8 +718,38 @@ describe('Release failure', () => {
     } finally {
       restoreEnv();
     }
-    assert.ok(mockExecutor.commands.includes('git push origin --delete v1.0.0'), `commands: ${mockExecutor.commands}`);
-    assert.ok(mockExecutor.commands.includes('git tag -d v1.0.0'), `commands: ${mockExecutor.commands}`);
+    assert.ok(mockExecutor.commands.includes("git push origin --delete 'v1.0.0'"), `commands: ${mockExecutor.commands}`);
+    assert.ok(mockExecutor.commands.includes("git tag -d 'v1.0.0'"), `commands: ${mockExecutor.commands}`);
+  });
+});
+
+describe('Tag name quoting', () => {
+  test('quotes a hostile tag name in the delete commands', async () => {
+    const tag = 'v1$(touch pwned)';
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([
+        ['dune-release --version', '2.0.0'],
+        ['git ls-remote --tags origin', `abc\trefs/tags/${tag}`],
+        ['git tag -l', tag],
+      ]),
+      execErrors: new Map([
+        ['dune-release publish', new Error('publish failed')],
+      ])
+    });
+    const manager = new ReleaseManager(createTestContext({ ref: `refs/tags/${tag}` }), false, mockExecutor);
+    const restoreEnv = saveGitConfigEnv();
+    try {
+      await assert.rejects(
+        manager.runRelease('pkg', null, createTestConfig(), true, false),
+        /publish failed/
+      );
+    } finally {
+      restoreEnv();
+    }
+    assert.deepStrictEqual(
+      mockExecutor.commands.filter(c => c.includes('--delete') || c.startsWith('git tag -d')),
+      ["git push origin --delete 'v1$(touch pwned)'", "git tag -d 'v1$(touch pwned)'"]
+    );
   });
 });
 
@@ -739,7 +769,7 @@ describe('Lint mode', () => {
 
     assert.deepStrictEqual(mockExecutor.commands, [
       'dune-release --version',
-      'dune-release lint -p pkg-one,pkg-two'
+      "dune-release lint '-p' 'pkg-one,pkg-two'"
     ]);
   });
 
@@ -776,7 +806,7 @@ describe('Lint mode', () => {
     assert.deepStrictEqual(commands, [
       'dune-release --version',
       'opam exec -- dune-release --version',
-      'opam exec -- dune-release lint -p pkg'
+      "opam exec -- dune-release lint '-p' 'pkg'"
     ]);
   });
 
@@ -786,7 +816,7 @@ describe('Lint mode', () => {
     assert.deepStrictEqual(commands, [
       'dune-release --version',
       'dune tools exec dune-release -- --version',
-      'dune tools exec dune-release -- lint -p pkg'
+      "dune tools exec dune-release -- lint '-p' 'pkg'"
     ]);
   });
 
@@ -800,7 +830,7 @@ describe('Lint mode', () => {
       'dune-release --version',
       'dune tools exec dune-release -- --version',
       'opam exec -- dune-release --version',
-      'opam exec -- dune-release lint -p pkg'
+      "opam exec -- dune-release lint '-p' 'pkg'"
     ]);
   });
 
