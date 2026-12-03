@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.0
+
+- Fix command injection through the tag name: commands now run without a shell, so tag names, branch names, changelog paths and messages reach `git` and `dune-release` as plain arguments [@davesnx](https://github.com/davesnx)
+- Reject tags that are not valid opam versions (only letters, digits, `.`, `_`, `+` and `-`, starting with a letter or digit) before any command runs [@davesnx](https://github.com/davesnx)
+
 ## v0.7.0
 
 - Fix `github-token` leaking into logs and error messages: the token is now registered with `core.setSecret`, passed to git through `GIT_CONFIG_*` environment variables instead of `git config --global` command lines, and redacted from failed-command output. The token is no longer written to `~/.gitconfig`; git 2.31 or newer is required [@davesnx](https://github.com/davesnx)
