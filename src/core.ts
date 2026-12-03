@@ -1,5 +1,5 @@
 import * as core from '@actions/core';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import Fs from 'fs';
 import Path from 'path';
 import OS from 'os';
@@ -24,7 +24,7 @@ export interface GitHubContext {
 }
 
 export interface Executor {
-  exec(command: string, options?: { silent?: boolean; stdio?: 'pipe' | 'inherit' }): string;
+  exec(file: string, args: string[], options?: { silent?: boolean; stdio?: 'pipe' | 'inherit' }): string;
   fileExists(path: string): boolean;
   readFile(path: string): string;
   writeFile(path: string, content: string, options?: { mode?: number }): void;
@@ -35,8 +35,8 @@ export interface Executor {
 }
 
 export const defaultExecutor: Executor = {
-  exec(command: string, options: { silent?: boolean; stdio?: 'pipe' | 'inherit' } = {}): string {
-    const result = execSync(command, {
+  exec(file: string, args: string[], options: { silent?: boolean; stdio?: 'pipe' | 'inherit' } = {}): string {
+    const result = execFileSync(file, args, {
       encoding: 'utf-8',
       stdio: options.silent || options.stdio === 'pipe' ? 'pipe' : ['ignore', 'inherit', 'inherit']
     });
@@ -79,10 +79,6 @@ export function addGitConfigEnv(env: NodeJS.ProcessEnv, entries: Array<[string, 
   env.GIT_CONFIG_COUNT = String(count);
 }
 
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
 export function composeOpamPrMessage(preamble: string, changelog: string | null): string {
   const changes = changelog?.trim();
   return changes ? `${preamble.trim()}\n\n${changes}` : preamble.trim();
@@ -115,7 +111,7 @@ export class ReleaseManager {
   private verbose: boolean;
   private executor: Executor;
   private gitCredentialsConfigured: boolean = false;
-  private duneReleasePrefix: string = 'dune-release';
+  private duneReleasePrefix: string[] = ['dune-release'];
 
   constructor(context: GitHubContext, verbose: boolean = false, executor: Executor = defaultExecutor) {
     this.context = context;
@@ -129,13 +125,14 @@ export class ReleaseManager {
     }
   }
 
-  private exec(command: string, options: { silent?: boolean } = {}): string {
+  private exec(file: string, args: string[], options: { silent?: boolean } = {}): string {
+    const command = [file, ...args].join(' ');
     if (!options.silent) {
       this.info(`> ${this.redact(command)}`);
     }
 
     try {
-      return this.executor.exec(command, { silent: options.silent });
+      return this.executor.exec(file, args, { silent: options.silent });
     } catch (error: any) {
       const message = this.redact(`Command failed: ${command}\n${error.message}`);
       core.error(message);
@@ -167,7 +164,7 @@ export class ReleaseManager {
       const tagName = this.context.ref.replace('refs/tags/', '');
       this.info(`Checking if tag ${tagName} already exists on remote...`);
 
-      const remoteTags = this.exec('git ls-remote --tags origin', { silent: true });
+      const remoteTags = this.exec('git', ['ls-remote', '--tags', 'origin'], { silent: true });
       const tagExists = remoteTags.includes(`refs/tags/${tagName}`);
 
       if (tagExists) {
@@ -188,20 +185,20 @@ export class ReleaseManager {
 
     const usesDunePkg = this.executor.fileExists(Path.join(this.context.workspace, 'dune.lock'));
     const candidates = [
-      'dune-release',
-      ...(usesDunePkg ? ['dune tools exec dune-release --'] : []),
-      'opam exec -- dune-release'
+      ['dune-release'],
+      ...(usesDunePkg ? [['dune', 'tools', 'exec', 'dune-release', '--']] : []),
+      ['opam', 'exec', '--', 'dune-release']
     ];
 
     for (const prefix of candidates) {
       try {
-        const version = this.executor.exec(`${prefix} --version`, { silent: true });
-        this.info(`✓ using "${prefix}": ${version}`);
+        const version = this.executor.exec(prefix[0], [...prefix.slice(1), '--version'], { silent: true });
+        this.info(`✓ using "${prefix.join(' ')}": ${version}`);
         this.duneReleasePrefix = prefix;
         core.endGroup();
         return;
       } catch (error: any) {
-        this.info(`"${prefix} --version" failed, trying the next option`);
+        this.info(`"${prefix.join(' ')} --version" failed, trying the next option`);
       }
     }
 
@@ -231,8 +228,8 @@ export class ReleaseManager {
     core.startGroup('Configuring Git for release');
 
     try {
-      this.exec('git config --global user.name "GitHub Actions"');
-      this.exec('git config --global user.email "actions@github.com"');
+      this.exec('git', ['config', '--global', 'user.name', 'GitHub Actions']);
+      this.exec('git', ['config', '--global', 'user.email', 'actions@github.com']);
 
       this.configureGitCredentials();
 
@@ -295,15 +292,15 @@ export class ReleaseManager {
     const gitDir = Path.dirname(localPath);
     this.executor.mkdirSync(gitDir, { recursive: true });
 
-    this.exec(`git clone --depth 1 ${shellQuote(upstreamUrl)} ${shellQuote(localPath)}`);
+    this.exec('git', ['clone', '--depth', '1', upstreamUrl, localPath]);
     this.info(`Cloned ${upstreamUrl} to ${localPath}`);
 
     core.endGroup();
   }
 
   private runDuneRelease(command: string, args: string[] = []): void {
-    const fullCommand = `${this.duneReleasePrefix} ${command} ${args.map(shellQuote).join(' ')}`;
-    this.exec(fullCommand);
+    const [file, ...prefixArgs] = this.duneReleasePrefix;
+    this.exec(file, [...prefixArgs, command, ...args]);
   }
 
   private lintPackages(packages: string): void {
@@ -324,11 +321,11 @@ export class ReleaseManager {
     this.configureGitCredentials();
 
     try {
-      const remoteTags = this.exec('git ls-remote --tags origin', { silent: true });
+      const remoteTags = this.exec('git', ['ls-remote', '--tags', 'origin'], { silent: true });
       const remoteTagExists = remoteTags.includes(`refs/tags/${tagName}`);
 
       if (remoteTagExists) {
-        this.exec(`git push origin --delete ${shellQuote(tagName)}`);
+        this.exec('git', ['push', 'origin', '--delete', tagName]);
         this.info(`Remote tag ${tagName} deleted`);
       } else {
         this.info(`Remote tag ${tagName} does not exist, skipping deletion`);
@@ -338,11 +335,11 @@ export class ReleaseManager {
     }
 
     try {
-      const localTags = this.exec('git tag -l', { silent: true });
+      const localTags = this.exec('git', ['tag', '-l'], { silent: true });
       const localTagExists = localTags.split('\n').includes(tagName);
 
       if (localTagExists) {
-        this.exec(`git tag -d ${shellQuote(tagName)}`, { silent: true });
+        this.exec('git', ['tag', '-d', tagName], { silent: true });
         this.info(`Local tag ${tagName} deleted`);
       } else {
         this.info(`Local tag ${tagName} does not exist, skipping deletion`);
@@ -589,15 +586,15 @@ export class ReleaseManager {
               commitMessage += `github release: ${githubReleaseUrl}\n`;
             }
 
-            const currentBranch = this.exec('git rev-parse --abbrev-ref HEAD', { silent: true });
+            const currentBranch = this.exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { silent: true });
 
             if (currentBranch === 'HEAD') {
               this.info('Running on detached HEAD (tag), skipping commit creation');
             } else {
-              this.exec(`git commit --allow-empty -m ${shellQuote(commitMessage.trim())}`);
+              this.exec('git', ['commit', '--allow-empty', '-m', commitMessage.trim()]);
               this.info('Created commit with release information');
 
-              this.exec(`git push origin ${shellQuote(currentBranch)}`);
+              this.exec('git', ['push', 'origin', currentBranch]);
               this.info(`Pushed release tracking commit to ${currentBranch}`);
             }
 

@@ -55,15 +55,26 @@ const parseInput = (): Input => {
   return { packages, verbose, changelogPath, token, toOpamRepository, toGithubReleases, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft };
 }
 
+const TAG_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
+
+export function tagFromRef(ref: string): string {
+  if (!ref.startsWith('refs/tags/')) {
+    throw new Error(`This action must be run on a git tag. Current ref: ${ref}\nFor branch and pull request validation, use davesnx/dune-release-action/lint.`);
+  }
+  const tag = ref.slice('refs/tags/'.length);
+  if (!TAG_PATTERN.test(tag)) {
+    throw new Error(`Invalid tag name ${JSON.stringify(tag)}. The tag is used as the opam version. Allowed characters: letters, digits, '.', '_', '+' and '-', starting with a letter or digit.`);
+  }
+  return tag;
+}
+
 async function main() {
   try {
     const { packages, verbose, changelogPath, token, toOpamRepository, toGithubReleases, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft } = parseInput();
 
     const testRefOverride = process.env.TEST_OVERRIDE_GITHUB_REF || '';
     const ref = testRefOverride || process.env.GITHUB_REF || github.context.ref;
-    if (!ref.startsWith('refs/tags/')) {
-      throw new Error(`This action must be run on a git tag. Current ref: ${ref}\nFor branch and pull request validation, use davesnx/dune-release-action/lint.`);
-    }
+    tagFromRef(ref);
 
     if (testRefOverride && verbose) {
       core.warning(`Using TEST_OVERRIDE_GITHUB_REF: ${testRefOverride}`);

@@ -1,10 +1,10 @@
 import { test, describe, beforeEach } from 'node:test';
 import assert from 'node:assert';
-import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, addGitConfigEnv, parsePackagesInput, shellQuote, composeOpamPrMessage } from './core';
+import { ReleaseManager, GitHubContext, ReleaseConfig, Executor, addGitConfigEnv, parsePackagesInput, composeOpamPrMessage } from './core';
 import Fs from 'fs';
 import OS from 'os';
 import Path from 'path';
-import { DEFAULT_CHANGELOG_PATH } from './main';
+import { DEFAULT_CHANGELOG_PATH, tagFromRef } from './main';
 
 function createMockExecutor(overrides: Partial<{
   execResults: Map<string, string>;
@@ -13,6 +13,7 @@ function createMockExecutor(overrides: Partial<{
   currentDir: string;
 }>): Executor & {
   commands: string[];
+  calls: string[][];
   writtenFiles: Map<string, { content: string; options?: { mode?: number } }>;
   deletedFiles: string[];
   createdDirs: string[];
@@ -25,13 +26,16 @@ function createMockExecutor(overrides: Partial<{
 
   const mock = {
     commands: [] as string[],
+    calls: [] as string[][],
     writtenFiles: new Map<string, { content: string; options?: { mode?: number } }>(),
     deletedFiles: [] as string[],
     createdDirs: [] as string[],
     dirChanges: [] as string[],
 
-    exec(command: string, _options?: { silent?: boolean }): string {
+    exec(file: string, args: string[], _options?: { silent?: boolean }): string {
+      const command = [file, ...args].join(' ');
       mock.commands.push(command);
+      mock.calls.push([file, ...args]);
 
       for (const [pattern, error] of execErrors) {
         if (command.includes(pattern)) {
@@ -87,12 +91,13 @@ function createMockExecutor(overrides: Partial<{
   return mock;
 }
 
-function createExactMatchExecutor(opts: { failing: string[]; duneLock?: boolean }, commands: string[] = []): Executor {
+function createExactMatchExecutor(opts: { failing: string[][]; duneLock?: boolean }, commands: string[][] = []): Executor {
   return {
-    exec(command: string): string {
-      commands.push(command);
-      if (opts.failing.includes(command)) {
-        throw new Error(`command failed: ${command}`);
+    exec(file: string, args: string[]): string {
+      const argv = [file, ...args];
+      commands.push(argv);
+      if (opts.failing.some(f => JSON.stringify(f) === JSON.stringify(argv))) {
+        throw new Error(`command failed: ${argv.join(' ')}`);
       }
       return '';
     },
@@ -235,8 +240,8 @@ describe('Git configuration', () => {
     }
 
     assert.deepStrictEqual(mockExecutor.commands.filter(c => c.startsWith('git config')), [
-      'git config --global user.name "GitHub Actions"',
-      'git config --global user.email "actions@github.com"'
+      'git config --global user.name GitHub Actions',
+      'git config --global user.email actions@github.com'
     ]);
     assert.deepStrictEqual(mockExecutor.commands.filter(c => c.includes('secret-token-123')), []);
   });
@@ -479,8 +484,8 @@ describe('Tag validation', () => {
 describe('Mock executor', () => {
   test('tracks executed commands', () => {
     const mockExecutor = createMockExecutor({});
-    mockExecutor.exec('git status');
-    mockExecutor.exec('git log');
+    mockExecutor.exec('git', ['status']);
+    mockExecutor.exec('git', ['log']);
 
     assert.strictEqual(mockExecutor.commands.length, 2);
     assert.ok(mockExecutor.commands.includes('git status'));
@@ -495,8 +500,8 @@ describe('Mock executor', () => {
       ])
     });
 
-    const statusResult = mockExecutor.exec('git status');
-    const versionResult = mockExecutor.exec('opam --version');
+    const statusResult = mockExecutor.exec('git', ['status']);
+    const versionResult = mockExecutor.exec('opam', ['--version']);
 
     assert.strictEqual(statusResult, 'On branch main');
     assert.strictEqual(versionResult, '2.1.0');
@@ -510,7 +515,7 @@ describe('Mock executor', () => {
     });
 
     assert.throws(
-      () => mockExecutor.exec('failing-command'),
+      () => mockExecutor.exec('failing-command', []),
       /Command failed/
     );
   });
@@ -649,16 +654,19 @@ describe('Opam PR message', () => {
     assert.strictEqual(composeOpamPrMessage('Just the preamble', '  \n'), 'Just the preamble');
   });
 
-  test('shellQuote wraps value in single quotes', () => {
-    assert.strictEqual(shellQuote('hello world'), "'hello world'");
-  });
-
-  test('shellQuote escapes embedded single quotes', () => {
-    assert.strictEqual(shellQuote("it's here"), "'it'\\''s here'");
-  });
-
-  test('shellQuote preserves newlines and double quotes', () => {
-    assert.strictEqual(shellQuote('line "one"\nline two'), "'line \"one\"\nline two'");
+  test('passes the opam PR message to dune-release as one verbatim argument', async () => {
+    const message = 'it\'s "quoted" $(id); `x`\nsecond line';
+    const mockExecutor = createMockExecutor({});
+    const manager = new ReleaseManager(createTestContext(), false, mockExecutor);
+    const restoreEnv = saveGitConfigEnv();
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), false, true, false, undefined, undefined, undefined, message);
+    } finally {
+      restoreEnv();
+    }
+    const submit = mockExecutor.calls.find(c => c[0] === 'dune-release' && c[1] === 'opam' && c[2] === 'submit');
+    assert.ok(submit, 'dune-release opam submit was not run');
+    assert.ok(submit.includes(`--message=${message}`), `argv: ${JSON.stringify(submit)}`);
   });
 });
 
@@ -684,15 +692,15 @@ describe('Draft mode', () => {
   test('passes --draft to publish and skips the opam PR when enabled', async () => {
     const commands = await runReleaseWith(true);
 
-    assert.ok(findCommand(commands, 'publish').includes(" '--draft'"));
-    assert.ok(!commands.some(c => c.startsWith("dune-release opam 'submit' ")), `opam submit was run: ${commands}`);
+    assert.ok(findCommand(commands, 'publish').includes(' --draft'));
+    assert.ok(!commands.some(c => c.startsWith('dune-release opam submit ')), `opam submit was run: ${commands}`);
   });
 
   test('does not pass --draft by default', async () => {
     const commands = await runReleaseWith(false);
 
     assert.ok(!findCommand(commands, 'publish').includes('--draft'));
-    assert.ok(!findCommand(commands, "opam 'submit'").includes('--draft'));
+    assert.ok(!findCommand(commands, 'opam submit').includes('--draft'));
   });
 });
 
@@ -718,13 +726,15 @@ describe('Release failure', () => {
     } finally {
       restoreEnv();
     }
-    assert.ok(mockExecutor.commands.includes("git push origin --delete 'v1.0.0'"), `commands: ${mockExecutor.commands}`);
-    assert.ok(mockExecutor.commands.includes("git tag -d 'v1.0.0'"), `commands: ${mockExecutor.commands}`);
+    assert.deepStrictEqual(
+      mockExecutor.calls.filter(c => c.includes('--delete') || c[1] === 'tag' && c[2] === '-d'),
+      [['git', 'push', 'origin', '--delete', 'v1.0.0'], ['git', 'tag', '-d', 'v1.0.0']]
+    );
   });
 });
 
-describe('Tag name quoting', () => {
-  test('quotes a hostile tag name in the delete commands', async () => {
+describe('Tag name handling', () => {
+  test('passes a hostile tag name to the delete commands as a single argument', async () => {
     const tag = 'v1$(touch pwned)';
     const mockExecutor = createMockExecutor({
       execResults: new Map([
@@ -747,9 +757,47 @@ describe('Tag name quoting', () => {
       restoreEnv();
     }
     assert.deepStrictEqual(
-      mockExecutor.commands.filter(c => c.includes('--delete') || c.startsWith('git tag -d')),
-      ["git push origin --delete 'v1$(touch pwned)'", "git tag -d 'v1$(touch pwned)'"]
+      mockExecutor.calls.filter(c => c.includes('--delete') || c[1] === 'tag' && c[2] === '-d'),
+      [['git', 'push', 'origin', '--delete', tag], ['git', 'tag', '-d', tag]]
     );
+  });
+
+  test('passes the tracking commit message as one verbatim argument', async () => {
+    const tag = 'v1.2.3';
+    const mockExecutor = createMockExecutor({
+      execResults: new Map([['git rev-parse', 'main']])
+    });
+    const manager = new ReleaseManager(createTestContext({ ref: `refs/tags/${tag}` }), false, mockExecutor);
+    const restoreEnv = saveGitConfigEnv();
+    try {
+      await manager.runRelease('pkg', null, createTestConfig(), true, true);
+    } finally {
+      restoreEnv();
+    }
+    const commit = mockExecutor.calls.find(c => c[0] === 'git' && c[1] === 'commit');
+    assert.ok(commit, 'no tracking commit was made');
+    assert.deepStrictEqual(commit.slice(0, 4), ['git', 'commit', '--allow-empty', '-m']);
+    assert.strictEqual(commit.length, 5);
+    assert.ok(commit[4].startsWith(`release ${tag}\n\nopam pr: `), commit[4]);
+  });
+
+  test('accepts ordinary version tags', () => {
+    for (const tag of ['v1.2.3', '1.0.0', 'v2.0.0-beta.1', '1.0.0+build.5', '0']) {
+      assert.strictEqual(tagFromRef(`refs/tags/${tag}`), tag);
+    }
+  });
+
+  for (const tag of ['v1;echo${IFS}PWNED>&2;#', 'v1$(echo${IFS}PWNED>&2)', '-v1', 'v 1', '', 'v1`id`', "v1'x"]) {
+    test(`rejects tag ${JSON.stringify(tag)} before any command runs`, () => {
+      assert.throws(
+        () => tagFromRef(`refs/tags/${tag}`),
+        /Invalid tag name .*Allowed characters/s
+      );
+    });
+  }
+
+  test('rejects a ref that is not a tag', () => {
+    assert.throws(() => tagFromRef('refs/heads/main'), /must be run on a git tag/);
   });
 });
 
@@ -767,9 +815,9 @@ describe('Lint mode', () => {
 
     manager.runLint('pkg-one,pkg-two');
 
-    assert.deepStrictEqual(mockExecutor.commands, [
-      'dune-release --version',
-      "dune-release lint '-p' 'pkg-one,pkg-two'"
+    assert.deepStrictEqual(mockExecutor.calls, [
+      ['dune-release', '--version'],
+      ['dune-release', 'lint', '-p', 'pkg-one,pkg-two']
     ]);
   });
 
@@ -791,7 +839,7 @@ describe('Lint mode', () => {
     );
   });
 
-  function runLintWith(opts: { failing: string[]; duneLock?: boolean }, commands: string[] = []): string[] {
+  function runLintWith(opts: { failing: string[][]; duneLock?: boolean }, commands: string[][] = []): string[][] {
     new ReleaseManager(
       createTestContext({ ref: 'refs/heads/main', token: '' }),
       false,
@@ -801,63 +849,63 @@ describe('Lint mode', () => {
   }
 
   test('falls back to opam exec when dune-release is not directly on PATH and there is no dune.lock', () => {
-    const commands = runLintWith({ failing: ['dune-release --version'] });
+    const commands = runLintWith({ failing: [['dune-release', '--version']] });
 
     assert.deepStrictEqual(commands, [
-      'dune-release --version',
-      'opam exec -- dune-release --version',
-      "opam exec -- dune-release lint '-p' 'pkg'"
+      ['dune-release', '--version'],
+      ['opam', 'exec', '--', 'dune-release', '--version'],
+      ['opam', 'exec', '--', 'dune-release', 'lint', '-p', 'pkg']
     ]);
   });
 
   test('uses dune tools exec when dune.lock is present and dune-release is not directly on PATH', () => {
-    const commands = runLintWith({ failing: ['dune-release --version'], duneLock: true });
+    const commands = runLintWith({ failing: [['dune-release', '--version']], duneLock: true });
 
     assert.deepStrictEqual(commands, [
-      'dune-release --version',
-      'dune tools exec dune-release -- --version',
-      "dune tools exec dune-release -- lint '-p' 'pkg'"
+      ['dune-release', '--version'],
+      ['dune', 'tools', 'exec', 'dune-release', '--', '--version'],
+      ['dune', 'tools', 'exec', 'dune-release', '--', 'lint', '-p', 'pkg']
     ]);
   });
 
   test('falls back to opam exec when dune tools exec also fails', () => {
     const commands = runLintWith({
-      failing: ['dune-release --version', 'dune tools exec dune-release -- --version'],
+      failing: [['dune-release', '--version'], ['dune', 'tools', 'exec', 'dune-release', '--', '--version']],
       duneLock: true
     });
 
     assert.deepStrictEqual(commands, [
-      'dune-release --version',
-      'dune tools exec dune-release -- --version',
-      'opam exec -- dune-release --version',
-      "opam exec -- dune-release lint '-p' 'pkg'"
+      ['dune-release', '--version'],
+      ['dune', 'tools', 'exec', 'dune-release', '--', '--version'],
+      ['opam', 'exec', '--', 'dune-release', '--version'],
+      ['opam', 'exec', '--', 'dune-release', 'lint', '-p', 'pkg']
     ]);
   });
 
   test('fails with a clear error when dune-release cannot be found directly or via opam exec', () => {
-    const commands: string[] = [];
+    const commands: string[][] = [];
 
     assert.throws(
-      () => runLintWith({ failing: ['dune-release --version', 'opam exec -- dune-release --version'] }, commands),
+      () => runLintWith({ failing: [['dune-release', '--version'], ['opam', 'exec', '--', 'dune-release', '--version']] }, commands),
       /Missing required dependency: dune-release/
     );
     assert.deepStrictEqual(commands, [
-      'dune-release --version',
-      'opam exec -- dune-release --version'
+      ['dune-release', '--version'],
+      ['opam', 'exec', '--', 'dune-release', '--version']
     ]);
   });
 
   test('carries the fallback prefix into distrib, publish, opam pkg, and opam submit', async () => {
-    const commands: string[] = [];
-    const executor = createExactMatchExecutor({ failing: ['dune-release --version'] }, commands);
+    const commands: string[][] = [];
+    const executor = createExactMatchExecutor({ failing: [['dune-release', '--version']] }, commands);
     const manager = new ReleaseManager(createTestContext(), false, executor);
 
     await manager.runRelease('pkg', null, createTestConfig(), true, true);
 
-    const subcommands = commands.filter(c => c.includes('dune-release') && !c.endsWith('--version'));
-    assert.ok(subcommands.length >= 4, `expected dune-release subcommands to run, got: ${commands}`);
+    const subcommands = commands.filter(c => c.includes('dune-release') && c[c.length - 1] !== '--version');
+    assert.ok(subcommands.length >= 4, `expected dune-release subcommands to run, got: ${JSON.stringify(commands)}`);
     for (const command of subcommands) {
-      assert.ok(command.startsWith('opam exec -- dune-release '), `unexpected prefix: ${command}`);
+      assert.deepStrictEqual(command.slice(0, 4), ['opam', 'exec', '--', 'dune-release'], `unexpected prefix: ${command}`);
     }
   });
 });
