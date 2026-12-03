@@ -7,7 +7,7 @@ branding:
 
 inputs:
   packages:
-    description: 'Package name(s) for release. Supports: single package, YAML list, JSON array, or comma-separated string'
+    description: 'Package name(s) for release. Supports: single package, one package per line, JSON array, or comma-separated string'
     required: true
   changelog:
     description: 'Path to changelog file. Defaults to ./CHANGES.md.'

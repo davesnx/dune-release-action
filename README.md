@@ -7,7 +7,7 @@ There are two public actions:
 - `davesnx/dune-release-action@v0.8.0` for tag-driven releases
 - `davesnx/dune-release-action/lint@v0.8.0` for branch and pull request linting
 
-**New to automatic releasing?** Check out the [GUIDE.md](./GUIDE.md) for best practices on when to release, how to maintain your changelog, and a handy release script.
+**New to automatic releasing?** Check out the [GUIDE.md](./GUIDE.md) for best practices on when to release and how to maintain your changelog.
 
 ## Requirements
 
@@ -25,6 +25,8 @@ There are two public actions:
 ### Build Tools
 
 Both actions need `dune-release` and detect how to run it: directly when it is on `PATH`, with `dune tools exec` when the project has a `dune.lock` folder, otherwise with `opam exec`.
+
+Git 2.31 or newer is required.
 
 The actions do not install anything for you. That stays in your workflow so you keep control over the OCaml switch, caching, and setup policy.
 
@@ -128,6 +130,10 @@ jobs:
     include-submodules: true              # Include git submodules in the tarball
     pr-preamble-message: 'cc @my-org/release-team' # Text prepended to the opam PR description
     draft: false                          # Create the GitHub release as a draft (skips the opam PR)
+    dry-run: false                        # Validate without publishing
+    publish-message: 'Release notes'      # Message for the GitHub release (default: changelog content)
+    opam-repository: 'ocaml/opam-repository' # Target opam repository, owner/repo
+    build-dir: '_build'                   # Build directory for dune-release
 ```
 
 ## Inputs
@@ -138,7 +144,7 @@ The following inputs apply to the root release action: `davesnx/dune-release-act
 
 | Input | Description | Example |
 |-------|-------------|---------|
-| `packages` | Package name(s) to release. Single package as string or multiple as array | `html_of_jsx` or `["pkg1", "pkg2"]` |
+| `packages` | Package name(s) to release. One package, one per line, a JSON array, or comma-separated | `html_of_jsx` or `["pkg1", "pkg2"]` |
 | `github-token` | GitHub token for release publication and opam submission | `${{ secrets.GH_TOKEN }}` |
 
 Your `github-token` secret must have these scopes:
@@ -162,9 +168,15 @@ Your `github-token` secret must have these scopes:
 | `to-github-releases` | If true, creates a GitHub release | `true` |
 | `include-submodules` | If true, includes git submodules in the distribution tarball | `false` |
 | `pr-preamble-message` | Text prepended to the opam-repository PR description, before the changelog content | (none) |
+| `opam-repository` | Target opam repository in `owner/repo` format. The fork used for the PR is `<user>/<repository name>`, for example `<user>/opam-repository` | `ocaml/opam-repository` |
+| `build-dir` | Build directory for `dune-release` distribution | (none) |
 | `publish-message` | Custom message for the GitHub release publication | (changelog content) |
 | `draft` | If true, creates the GitHub release as a draft and skips the opam-repository PR. See [Draft releases](#draft-releases) | `false` |
 | `dry-run` | Validate setup without publishing: runs lint, changelog validation, and distrib, but skips the GitHub release and opam submission | `false` |
+
+Boolean inputs accept `true`, `True`, `TRUE`, `false`, `False` and `FALSE`. An empty value means the default. Any other text fails the run.
+
+When a release fails, the action deletes the tag so you can fix the problem and push the tag again. It does not do this in a dry run or when both `to-github-releases` and `to-opam-repository` are `false`.
 
 ### Draft releases
 
@@ -188,7 +200,7 @@ The lint-only action `davesnx/dune-release-action/lint@v0.8.0` accepts:
 
 | Input | Description | Example |
 |-------|-------------|---------|
-| `packages` | Package name(s) to lint. Single package, YAML list, JSON array, or comma-separated string | `html_of_jsx` or `pkg1,pkg2` |
+| `packages` | Package name(s) to lint. One package, one per line, a JSON array, or comma-separated | `html_of_jsx` or `pkg1,pkg2` |
 
 The lint action does not require a GitHub token and does not require a tag ref.
 
@@ -219,6 +231,8 @@ Your `CHANGES.md` should follow this format:
 - `## 1.0.0 (2025-10-13)` - With date
 - `## 1.0.0-beta.1` - Pre-release versions
 
+A heading `## 1.0.0` also matches the tag `1.0`.
+
 ## Outputs
 
 Release action outputs for `davesnx/dune-release-action@v0.8.0`:
@@ -228,7 +242,9 @@ Release action outputs for `davesnx/dune-release-action@v0.8.0`:
 | `version` | Extracted version from git tag |
 | `release-status` | Status of the release (`success` or `failed`) |
 | `github-release-url` | URL of the created GitHub release. With `draft: true` this is the repository releases page, where drafts are listed |
-| `opam-pr-url` | URL of the opam-repository pull request |
+| `opam-pr-url` | URL to create the opam pull request. This is a compare link, not the created pull request |
+
+`github-release-url` and `opam-pr-url` are empty when that step did not run: dry run, target disabled, or draft for opam. `release-status` is `success` for a dry run too.
 
 Lint action outputs for `davesnx/dune-release-action/lint@v0.8.0`:
 

@@ -25,6 +25,6 @@
   "exclude": [
     "node_modules",
     "dist",
-    "update-changelog/dist"
+    "lint/dist"
   ]
 }

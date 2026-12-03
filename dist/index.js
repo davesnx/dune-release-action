@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 require('./sourcemap-register.js');/******/ (() => { // webpackBootstrap
 /******/ 	var __webpack_modules__ = ({
 
@@ -29928,55 +29927,13 @@ function wrappy (fn, cb) {
 
 "use strict";
 
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
 var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.parseChangelog = parseChangelog;
 exports.validateChangelog = validateChangelog;
-exports.extractVersionChangelog = extractVersionChangelog;
-exports.formatCommitEntry = formatCommitEntry;
-exports.isEntryInChangelog = isEntryInChangelog;
-exports.addToUnreleased = addToUnreleased;
-exports.promoteUnreleasedToVersion = promoteUnreleasedToVersion;
-exports.getUnreleasedContent = getUnreleasedContent;
-exports.hasVersion = hasVersion;
-exports.getVersions = getVersions;
-exports.addVersionSection = addVersionSection;
-const core = __importStar(__nccwpck_require__(7484));
+exports.formatVersionChangelog = formatVersionChangelog;
 const fs_1 = __importDefault(__nccwpck_require__(9896));
 const VERSION_PATTERN = /^#{1,3}\s+v?(\d+(?:\.\d+)*(?:-[a-zA-Z0-9.]+)?)\s*(?:\(([^)]+)\))?/;
 const TITLE_PATTERN = /^#\s+(Changelog|Changes)\s*$/i;
@@ -30069,6 +30026,7 @@ function validateChangelog(changelogPath, expectedVersion) {
         }
         validation.hasVersionEntry = true;
         validation.versionContent = versionEntry.content;
+        validation.entry = versionEntry;
         if (!versionEntry.content || versionEntry.content.trim().length === 0) {
             validation.valid = false;
             validation.errors.push(`Changelog entry for ${expectedVersion} is empty`);
@@ -30084,232 +30042,8 @@ function validateChangelog(changelogPath, expectedVersion) {
     }
     return validation;
 }
-function extractVersionChangelog(changelogPath, version, outputPath) {
-    try {
-        const entries = parseChangelog(changelogPath);
-        const normalizedVersion = version.replace(/^v/, '');
-        const versionEntry = entries.find(e => e.version === normalizedVersion ||
-            e.version === `v${normalizedVersion}`);
-        if (!versionEntry) {
-            throw new Error(`No changelog entry found for version ${version}`);
-        }
-        const content = `## ${version}${versionEntry.date ? ` (${versionEntry.date})` : ''}\n\n${versionEntry.content}\n`;
-        fs_1.default.writeFileSync(outputPath, content, 'utf-8');
-        core.info(`Created version-specific changelog at: ${outputPath}`);
-    }
-    catch (error) {
-        throw new Error(`Failed to extract version changelog: ${error.message}`);
-    }
-}
-function formatCommitEntry(entry) {
-    const authorDisplay = entry.author.startsWith('@') ? entry.author : `@${entry.author}`;
-    let linkSuffix = '';
-    if (entry.prNumber && entry.repoUrl) {
-        linkSuffix = ` ([#${entry.prNumber}](${entry.repoUrl}/pull/${entry.prNumber}))`;
-    }
-    else if (entry.prNumber) {
-        linkSuffix = ` (#${entry.prNumber})`;
-    }
-    else if (entry.commitSha && entry.repoUrl) {
-        const shortSha = entry.commitSha.substring(0, 7);
-        linkSuffix = ` ([${shortSha}](${entry.repoUrl}/commit/${entry.commitSha}))`;
-    }
-    return `- ${entry.message} by ${authorDisplay}${linkSuffix}`;
-}
-function isEntryInChangelog(changelogPath, message) {
-    try {
-        if (!fs_1.default.existsSync(changelogPath)) {
-            return false;
-        }
-        const content = fs_1.default.readFileSync(changelogPath, 'utf-8');
-        const normalizedMessage = message.trim().toLowerCase();
-        const normalizedContent = content.toLowerCase();
-        return normalizedContent.includes(normalizedMessage);
-    }
-    catch {
-        return false;
-    }
-}
-function readChangelogContent(changelogPath) {
-    if (!fs_1.default.existsSync(changelogPath)) {
-        return '';
-    }
-    return fs_1.default.readFileSync(changelogPath, 'utf-8');
-}
-function findUnreleasedSection(content, unreleasedHeader) {
-    const headerRegex = new RegExp(`^${escapeRegex(unreleasedHeader)}\\s*$`, 'mi');
-    const headerMatch = content.match(headerRegex);
-    if (!headerMatch || headerMatch.index === undefined) {
-        return null;
-    }
-    const headerStart = headerMatch.index;
-    const headerEnd = headerStart + headerMatch[0].length;
-    const nextHeaderRegex = /^##\s+/m;
-    const afterHeader = content.slice(headerEnd);
-    const nextHeaderMatch = afterHeader.match(nextHeaderRegex);
-    const contentEnd = nextHeaderMatch && nextHeaderMatch.index !== undefined
-        ? headerEnd + nextHeaderMatch.index
-        : content.length;
-    return {
-        headerStart,
-        headerEnd,
-        contentStart: headerEnd,
-        contentEnd
-    };
-}
-function escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-function addToUnreleased(changelogPath, entries, unreleasedHeader = '## Unreleased') {
-    if (entries.length === 0) {
-        return;
-    }
-    let content = readChangelogContent(changelogPath);
-    const formattedEntries = entries.map(formatCommitEntry).join('\n');
-    const unreleasedSection = findUnreleasedSection(content, unreleasedHeader);
-    if (unreleasedSection) {
-        const beforeHeader = content.slice(0, unreleasedSection.headerStart).trimEnd();
-        const existingContent = content.slice(unreleasedSection.contentStart, unreleasedSection.contentEnd).trim();
-        const afterContent = content.slice(unreleasedSection.contentEnd).trim();
-        const entriesBlock = existingContent
-            ? `${formattedEntries}\n${existingContent}`
-            : formattedEntries;
-        const parts = [beforeHeader, '', unreleasedHeader, '', entriesBlock];
-        if (afterContent) {
-            parts.push('', afterContent);
-        }
-        content = parts.join('\n') + '\n';
-    }
-    else {
-        const titleMatch = content.match(/^#\s+[^\n]+\n/);
-        if (titleMatch) {
-            const afterTitle = titleMatch[0].length;
-            const newSection = `\n${unreleasedHeader}\n\n${formattedEntries}\n`;
-            content = content.slice(0, afterTitle) + newSection + content.slice(afterTitle);
-        }
-        else if (content.trim() === '') {
-            content = `# Changelog\n\n${unreleasedHeader}\n\n${formattedEntries}\n`;
-        }
-        else {
-            content = `${unreleasedHeader}\n\n${formattedEntries}\n\n${content}`;
-        }
-    }
-    fs_1.default.writeFileSync(changelogPath, content, 'utf-8');
-}
-function promoteUnreleasedToVersion(changelogPath, version, date, unreleasedHeader = '## Unreleased') {
-    let content = readChangelogContent(changelogPath);
-    if (!content.trim()) {
-        throw new Error('Changelog file is empty or does not exist');
-    }
-    const unreleasedSection = findUnreleasedSection(content, unreleasedHeader);
-    if (!unreleasedSection) {
-        throw new Error(`Unreleased section not found in changelog (looking for "${unreleasedHeader}")`);
-    }
-    const unreleasedContent = content
-        .slice(unreleasedSection.contentStart, unreleasedSection.contentEnd)
-        .trim();
-    if (!unreleasedContent) {
-        throw new Error('Unreleased section is empty - nothing to promote');
-    }
-    const normalizedVersion = version.startsWith('v') ? version : `v${version}`;
-    const versionHeader = `## ${normalizedVersion} (${date})`;
-    const beforeUnreleased = content.slice(0, unreleasedSection.headerStart);
-    const afterUnreleased = content.slice(unreleasedSection.contentEnd);
-    const parts = [
-        beforeUnreleased.trimEnd(),
-        '',
-        unreleasedHeader,
-        '',
-        versionHeader,
-        '',
-        unreleasedContent
-    ];
-    const trimmedAfter = afterUnreleased.trimStart();
-    if (trimmedAfter) {
-        parts.push('');
-        parts.push(trimmedAfter);
-    }
-    else {
-        parts.push('');
-    }
-    const newContent = parts.join('\n');
-    fs_1.default.writeFileSync(changelogPath, newContent, 'utf-8');
-}
-function getUnreleasedContent(changelogPath, unreleasedHeader = '## Unreleased') {
-    const content = readChangelogContent(changelogPath);
-    if (!content) {
-        return null;
-    }
-    const unreleasedSection = findUnreleasedSection(content, unreleasedHeader);
-    if (!unreleasedSection) {
-        return null;
-    }
-    return content.slice(unreleasedSection.contentStart, unreleasedSection.contentEnd).trim();
-}
-function hasVersion(changelogPath, version) {
-    try {
-        const entries = parseChangelog(changelogPath);
-        const normalizedVersion = version.replace(/^v/, '');
-        return entries.some(e => e.version === normalizedVersion ||
-            e.version === `v${normalizedVersion}` ||
-            e.version === version);
-    }
-    catch {
-        return false;
-    }
-}
-function getVersions(changelogPath) {
-    try {
-        const entries = parseChangelog(changelogPath);
-        return entries
-            .filter(e => e.version !== 'unreleased')
-            .map(e => e.version);
-    }
-    catch {
-        return [];
-    }
-}
-function addVersionSection(changelogPath, version, date, entries, unreleasedHeader = '## Unreleased') {
-    let content = readChangelogContent(changelogPath);
-    const normalizedVersion = version.startsWith('v') ? version : `v${version}`;
-    const versionHeader = `## ${normalizedVersion} (${date})`;
-    const formattedEntries = entries.length > 0
-        ? entries.map(formatCommitEntry).join('\n')
-        : '- Initial release';
-    const versionSection = `${versionHeader}\n\n${formattedEntries}`;
-    if (!content.trim()) {
-        content = `# Changelog\n\n${unreleasedHeader}\n\n${versionSection}\n`;
-        fs_1.default.writeFileSync(changelogPath, content, 'utf-8');
-        return;
-    }
-    const unreleasedSection = findUnreleasedSection(content, unreleasedHeader);
-    if (unreleasedSection) {
-        const beforeHeader = content.slice(0, unreleasedSection.headerStart).trimEnd();
-        const unreleasedContent = content.slice(unreleasedSection.contentStart, unreleasedSection.contentEnd).trim();
-        const afterUnreleased = content.slice(unreleasedSection.contentEnd).trim();
-        const parts = [beforeHeader, '', unreleasedHeader];
-        if (unreleasedContent) {
-            parts.push('', unreleasedContent);
-        }
-        parts.push('', versionSection);
-        if (afterUnreleased) {
-            parts.push('', afterUnreleased);
-        }
-        const newContent = parts.join('\n') + '\n';
-        fs_1.default.writeFileSync(changelogPath, newContent, 'utf-8');
-    }
-    else {
-        const titleMatch = content.match(/^#\s+[^\n]+\n/);
-        if (titleMatch) {
-            const afterTitle = titleMatch[0].length;
-            const newContent = content.slice(0, afterTitle) + '\n' + unreleasedHeader + '\n\n' + versionSection + '\n\n' + content.slice(afterTitle);
-            fs_1.default.writeFileSync(changelogPath, newContent, 'utf-8');
-        }
-        else {
-            content = `# Changelog\n\n${unreleasedHeader}\n\n${versionSection}\n\n${content}`;
-            fs_1.default.writeFileSync(changelogPath, content, 'utf-8');
-        }
-    }
+function formatVersionChangelog(entry, version) {
+    return `## ${version}${entry.date ? ` (${entry.date})` : ''}\n\n${entry.content}\n`;
 }
 
 
@@ -30357,21 +30091,29 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.ReleaseManager = exports.defaultExecutor = void 0;
+exports.DEFAULT_CHANGELOG_PATH = exports.ReleaseManager = exports.defaultExecutor = void 0;
 exports.addGitConfigEnv = addGitConfigEnv;
 exports.composeOpamPrMessage = composeOpamPrMessage;
 exports.parsePackagesInput = parsePackagesInput;
+exports.releaseMode = releaseMode;
+exports.findDuneRelease = findDuneRelease;
+exports.tagFromRef = tagFromRef;
+exports.parseInput = parseInput;
+exports.resolveUser = resolveUser;
+exports.runReleaseAction = runReleaseAction;
+exports.runLintAction = runLintAction;
 const core = __importStar(__nccwpck_require__(7484));
 const child_process_1 = __nccwpck_require__(5317);
 const fs_1 = __importDefault(__nccwpck_require__(9896));
 const path_1 = __importDefault(__nccwpck_require__(6928));
 const os_1 = __importDefault(__nccwpck_require__(857));
+const github = __importStar(__nccwpck_require__(3228));
 const changelog_1 = __nccwpck_require__(7900);
 exports.defaultExecutor = {
     exec(file, args, options = {}) {
         const result = (0, child_process_1.execFileSync)(file, args, {
             encoding: 'utf-8',
-            stdio: options.silent || options.stdio === 'pipe' ? 'pipe' : ['ignore', 'inherit', 'inherit']
+            stdio: options.silent ? 'pipe' : ['ignore', 'inherit', 'inherit']
         });
         if (result === null || result === undefined) {
             return '';
@@ -30392,12 +30134,6 @@ exports.defaultExecutor = {
     },
     unlinkSync(path) {
         fs_1.default.unlinkSync(path);
-    },
-    chdir(path) {
-        process.chdir(path);
-    },
-    cwd() {
-        return process.cwd();
     }
 };
 function addGitConfigEnv(env, entries) {
@@ -30435,11 +30171,46 @@ function parsePackagesInput(packagesInput) {
     }
     return packages;
 }
+function releaseMode(input) {
+    if (input.dryRun) {
+        return { kind: 'dry-run' };
+    }
+    const github = !input.toGithubReleases ? 'skip' : input.draft ? 'draft' : 'publish';
+    return { kind: 'release', github, opam: input.draft ? false : input.toOpamRepository };
+}
+const hasTargets = (mode) => mode.kind === 'release' && (mode.github !== 'skip' || mode.opam);
+function findDuneRelease(executor, workspace) {
+    core.startGroup('Checking dependencies');
+    try {
+        const usesDunePkg = executor.fileExists(path_1.default.join(workspace, 'dune.lock'));
+        const candidates = [
+            ['dune-release'],
+            ...(usesDunePkg ? [['dune', 'tools', 'exec', 'dune-release', '--']] : []),
+            ['opam', 'exec', '--', 'dune-release']
+        ];
+        for (const prefix of candidates) {
+            try {
+                const version = executor.exec(prefix[0], [...prefix.slice(1), '--version'], { silent: true });
+                core.info(`using "${prefix.join(' ')}": ${version}`);
+                return prefix;
+            }
+            catch (error) {
+                core.debug(`"${prefix.join(' ')} --version" failed, trying the next option`);
+            }
+        }
+    }
+    finally {
+        core.endGroup();
+    }
+    throw new Error('Missing required dependency: dune-release. Install it (opam install dune-release), ' +
+        'install it as a dune dev tool (dune tools install dune-release), or put dune-release or opam on PATH.');
+}
 class ReleaseManager {
     context;
     verbose;
     executor;
     gitCredentialsConfigured = false;
+    tokenFileWritten = false;
     duneReleasePrefix = ['dune-release'];
     constructor(context, verbose = false, executor = exports.defaultExecutor) {
         this.context = context;
@@ -30469,94 +30240,26 @@ class ReleaseManager {
         const token = this.context.token;
         return token ? text.split(token).join('***') : text;
     }
-    configureGitCredentials() {
+    configureGit() {
         if (this.gitCredentialsConfigured) {
             return;
         }
         const gitConfig = `https://x-access-token:${this.context.token}@github.com/`;
         addGitConfigEnv(process.env, [
+            ['user.name', 'GitHub Actions'],
+            ['user.email', 'actions@github.com'],
             [`url.${gitConfig}.insteadOf`, 'https://github.com/'],
             [`url.${gitConfig}.insteadOf`, 'git@github.com:']
         ]);
         this.gitCredentialsConfigured = true;
     }
-    validateNewTag() {
-        core.startGroup('Validating tag');
-        try {
-            const tagName = this.context.ref.replace('refs/tags/', '');
-            this.info(`Checking if tag ${tagName} already exists on remote...`);
-            const remoteTags = this.exec('git', ['ls-remote', '--tags', 'origin'], { silent: true });
-            const tagExists = remoteTags.includes(`refs/tags/${tagName}`);
-            if (tagExists) {
-                core.warning(`Tag ${tagName} already exists on remote repository`);
-            }
-            else {
-                this.info(`Tag ${tagName} is new, proceeding with release`);
-            }
-        }
-        catch (error) {
-            core.warning(`Could not validate tag existence: ${error.message}`);
-            this.info('Proceeding anyway (validation check failed)');
-        }
-        core.endGroup();
-    }
-    checkDependencies() {
-        core.startGroup('Checking dependencies');
-        const usesDunePkg = this.executor.fileExists(path_1.default.join(this.context.workspace, 'dune.lock'));
-        const candidates = [
-            ['dune-release'],
-            ...(usesDunePkg ? [['dune', 'tools', 'exec', 'dune-release', '--']] : []),
-            ['opam', 'exec', '--', 'dune-release']
-        ];
-        for (const prefix of candidates) {
-            try {
-                const version = this.executor.exec(prefix[0], [...prefix.slice(1), '--version'], { silent: true });
-                this.info(`✓ using "${prefix.join(' ')}": ${version}`);
-                this.duneReleasePrefix = prefix;
-                core.endGroup();
-                return;
-            }
-            catch (error) {
-                this.info(`"${prefix.join(' ')} --version" failed, trying the next option`);
-            }
-        }
-        core.endGroup();
-        throw new Error('Missing required dependency: dune-release. Install it (opam install dune-release), ' +
-            'install it as a dune dev tool (dune tools install dune-release), or put dune-release or opam on PATH.');
-    }
-    extractVersion() {
-        try {
-            const tag = this.context.ref.replace('refs/tags/', '');
-            if (!tag || tag === this.context.ref) {
-                throw new Error('No valid git tag found in ref');
-            }
-            core.setOutput('version', tag);
-            this.info(`Extracted version: ${tag}`);
-            return tag;
-        }
-        catch (error) {
-            core.error(`Failed to extract version from ref ${this.context.ref}: ${error.message}`);
-            throw new Error(`Could not extract version: ${error.message}`);
-        }
-    }
-    configureGit() {
-        core.startGroup('Configuring Git for release');
-        try {
-            this.exec('git', ['config', '--global', 'user.name', 'GitHub Actions']);
-            this.exec('git', ['config', '--global', 'user.email', 'actions@github.com']);
-            this.configureGitCredentials();
-            this.info('Git configuration completed');
-        }
-        catch (error) {
-            core.error(`Failed to configure git: ${error.message}`);
-            throw new Error(`Could not configure git: ${error.message}`);
-        }
-        core.endGroup();
-    }
     tokenFilePath() {
         return path_1.default.join(os_1.default.homedir(), '.config', 'dune', 'github.token');
     }
     removeTokenFile() {
+        if (!this.tokenFileWritten) {
+            return;
+        }
         const tokenPath = this.tokenFilePath();
         try {
             if (this.executor.fileExists(tokenPath)) {
@@ -30567,6 +30270,18 @@ class ReleaseManager {
             core.warning(`Could not remove GitHub token file: ${this.redact(error.message)}`);
         }
     }
+    authenticate() {
+        this.configureGit();
+        process.env.DUNE_RELEASE_DELEGATE = 'github-dune-release';
+        process.env.GITHUB_TOKEN = this.context.token;
+        const tokenPath = this.tokenFilePath();
+        if (this.executor.fileExists(tokenPath)) {
+            this.executor.unlinkSync(tokenPath);
+        }
+        this.tokenFileWritten = true;
+        this.executor.writeFile(tokenPath, this.context.token, { mode: 0o600 });
+        this.info(`GitHub token file created at ${tokenPath}`);
+    }
     setupDuneReleaseConfig(config) {
         core.startGroup('Setting up dune-release configuration');
         try {
@@ -30574,12 +30289,6 @@ class ReleaseManager {
             this.executor.mkdirSync(configDir, { recursive: true });
             const configContent = `user: ${config.user}\nremote: ${config.remote}\nlocal: ${config.local}\n`;
             this.executor.writeFile(path_1.default.join(configDir, 'release.yml'), configContent);
-            const tokenPath = this.tokenFilePath();
-            if (this.executor.fileExists(tokenPath)) {
-                this.executor.unlinkSync(tokenPath);
-            }
-            this.executor.writeFile(tokenPath, this.context.token, { mode: 0o600 });
-            this.info(`GitHub token file created at ${tokenPath}`);
             this.info('dune-release configuration created');
         }
         catch (error) {
@@ -30591,8 +30300,6 @@ class ReleaseManager {
     cloneOpamRepository(localPath, opamRepository) {
         core.startGroup('Cloning opam-repository');
         const upstreamUrl = `https://github.com/${opamRepository.owner}/${opamRepository.repo}.git`;
-        const gitDir = path_1.default.dirname(localPath);
-        this.executor.mkdirSync(gitDir, { recursive: true });
         this.exec('git', ['clone', '--depth', '1', upstreamUrl, localPath]);
         this.info(`Cloned ${upstreamUrl} to ${localPath}`);
         core.endGroup();
@@ -30601,22 +30308,14 @@ class ReleaseManager {
         const [file, ...prefixArgs] = this.duneReleasePrefix;
         this.exec(file, [...prefixArgs, command, ...args]);
     }
-    lintPackages(packages) {
-        core.startGroup('Linting opam files');
-        this.runDuneRelease('lint', ['-p', packages]);
-        core.endGroup();
-    }
-    runLint(packages) {
-        this.checkDependencies();
-        this.lintPackages(packages);
-    }
     deleteTag() {
-        const tagName = this.context.ref.replace('refs/tags/', '');
+        const tagName = this.context.tag;
         this.info(`Attempting to delete tag ${tagName}`);
-        this.configureGitCredentials();
+        this.configureGit();
         try {
             const remoteTags = this.exec('git', ['ls-remote', '--tags', 'origin'], { silent: true });
-            const remoteTagExists = remoteTags.includes(`refs/tags/${tagName}`);
+            const remoteRef = `refs/tags/${tagName}`;
+            const remoteTagExists = remoteTags.split('\n').some(line => line.split('\t')[1]?.trim() === remoteRef);
             if (remoteTagExists) {
                 this.exec('git', ['push', 'origin', '--delete', tagName]);
                 this.info(`Remote tag ${tagName} deleted`);
@@ -30644,248 +30343,214 @@ class ReleaseManager {
         }
         core.error(`Tag ${tagName} has been deleted. Please fix the issues and create a new tag.`);
     }
-    async runRelease(packages, changelogPath, duneConfig, toGithubReleases, toOpamRepository, includeSubmodules = false, opamRepository = { owner: 'ocaml', repo: 'opam-repository' }, buildDir, publishMessage, preamble, dryRun = false, draft = false) {
-        let versionChangelogPath = null;
-        try {
-            this.checkDependencies();
-            this.validateNewTag();
-            this.configureGit();
-            const version = this.extractVersion();
-            if (draft && toOpamRepository) {
-                core.warning('Draft mode: the opam-repository PR will not be opened. Publish the draft GitHub release first, then submit to opam.');
-                toOpamRepository = false;
+    prepare(mode) {
+        this.duneReleasePrefix = findDuneRelease(this.executor, this.context.workspace);
+        core.setOutput('version', this.context.tag);
+        if (mode.kind === 'dry-run') {
+            core.notice('DRY RUN MODE - No releases will be published, no PRs submitted');
+        }
+        else if (!hasTargets(mode)) {
+            core.warning('Both GitHub releases and opam submission are disabled - running validation only');
+        }
+        else {
+            if (mode.github === 'skip') {
+                core.warning('GitHub releases disabled - will not publish to GitHub');
             }
-            if (dryRun) {
-                core.notice('DRY RUN MODE - No releases will be published, no PRs submitted');
-            }
-            else if (!toGithubReleases && !toOpamRepository) {
-                core.warning('Both GitHub releases and opam submission are disabled - running validation only');
-            }
-            else {
-                if (!toGithubReleases) {
-                    core.warning('GitHub releases disabled - will not publish to GitHub');
-                }
-                if (!toOpamRepository && !draft) {
-                    core.warning('opam submission disabled - will not submit to opam-repository');
-                }
-            }
-            this.info(`Starting release for version ${version}`);
-            if (changelogPath) {
-                core.startGroup('Validating changelog');
-                if (!this.executor.fileExists(changelogPath)) {
-                    core.warning(`Changelog file not found: ${changelogPath}`);
-                    core.warning('Proceeding without changelog - release will succeed but no changelog will be included');
-                    changelogPath = null;
-                }
-                else {
-                    const validation = (0, changelog_1.validateChangelog)(changelogPath, version);
-                    if (validation.warnings.length > 0) {
-                        validation.warnings.forEach(warning => core.warning(warning));
-                    }
-                    if (!validation.valid) {
-                        validation.errors.forEach(error => core.error(error));
-                        throw new Error('Changelog validation failed. Please fix the issues and try again.');
-                    }
-                    const changelogFilename = path_1.default.basename(changelogPath, path_1.default.extname(changelogPath));
-                    const absoluteChangelogPath = path_1.default.resolve(changelogPath);
-                    versionChangelogPath = path_1.default.join(path_1.default.dirname(absoluteChangelogPath), `${changelogFilename}-${version}${path_1.default.extname(changelogPath)}`);
-                    (0, changelog_1.extractVersionChangelog)(absoluteChangelogPath, version, versionChangelogPath);
-                    try {
-                        const extractedContent = this.executor.readFile(versionChangelogPath);
-                        core.info(`Created version-specific changelog at: ${versionChangelogPath}`);
-                        core.info(`Changelog content (${extractedContent.length} chars):`);
-                        this.info(extractedContent.substring(0, 200) + (extractedContent.length > 200 ? '...' : ''));
-                    }
-                    catch (error) {
-                        core.warning(`Could not read version-specific changelog: ${error.message}`);
-                    }
-                    changelogPath = versionChangelogPath;
-                }
-                core.endGroup();
-            }
-            else {
-                core.info('No changelog specified - skipping changelog validation and processing');
-            }
-            this.lintPackages(packages);
-            this.setupDuneReleaseConfig(duneConfig);
-            this.cloneOpamRepository(duneConfig.local, opamRepository);
-            core.startGroup('Distributing release archive');
-            const distribArgs = ['-p', packages, '--skip-tests', '--skip-lint'];
-            if (includeSubmodules) {
-                distribArgs.push('--include-submodules');
-            }
-            if (buildDir) {
-                distribArgs.push(`--build-dir=${buildDir}`);
-            }
-            this.runDuneRelease('distrib', distribArgs);
-            core.endGroup();
-            const tagName = this.context.ref.replace('refs/tags/', '');
-            const githubReleaseUrl = draft
-                ? `https://github.com/${this.context.repository}/releases`
-                : `https://github.com/${this.context.repository}/releases/tag/${tagName}`;
-            if (dryRun) {
-                core.startGroup('Publishing to GitHub (dry-run)');
-                core.info('DRY RUN: Would publish to GitHub');
-                core.info(`DRY RUN: Release URL would be: ${githubReleaseUrl}`);
-                core.endGroup();
-            }
-            else if (toGithubReleases) {
-                core.startGroup('Publishing to GitHub');
-                try {
-                    process.env.DUNE_RELEASE_DELEGATE = 'github-dune-release';
-                    process.env.GITHUB_TOKEN = this.context.token;
-                    this.info('Setting GITHUB_TOKEN environment variable for dune-release');
-                    const publishArgs = ['--yes'];
-                    if (changelogPath) {
-                        publishArgs.push(`--change-log=${changelogPath}`);
-                    }
-                    if (buildDir) {
-                        publishArgs.push(`--build-dir=${buildDir}`);
-                    }
-                    if (publishMessage) {
-                        publishArgs.push(`--message=${publishMessage}`);
-                    }
-                    if (draft) {
-                        publishArgs.push('--draft');
-                    }
-                    this.info(`Running: dune-release publish ${publishArgs.join(' ')}`);
-                    this.runDuneRelease('publish', publishArgs);
-                    core.setOutput('github-release-url', githubReleaseUrl);
-                }
-                catch (error) {
-                    const message = error.message || error.toString();
-                    core.error(`Failed to publish GitHub release: ${message}`);
-                    core.error('This error occurred while running: dune-release publish');
-                    handleAuthError(error, 'dune-release publish');
-                }
-                core.endGroup();
-            }
-            else {
-                core.startGroup('Publishing to GitHub (skipped)');
-                core.warning('Skipping GitHub release publication');
-                core.endGroup();
-            }
-            core.startGroup(`Packaging opam release for ${packages}`);
-            const opamPkgArgs = ['pkg', '-p', packages, '--yes'];
-            if (changelogPath) {
-                opamPkgArgs.push(`--change-log=${changelogPath}`);
-            }
-            if (buildDir) {
-                opamPkgArgs.push(`--build-dir=${buildDir}`);
-            }
-            this.runDuneRelease('opam', opamPkgArgs);
-            core.endGroup();
-            const opamBranch = `release-${packages.replace(/,/g, '-')}-${version}`;
-            const effectiveUser = duneConfig.user;
-            const opamPrUrl = `https://github.com/${opamRepository.owner}/${opamRepository.repo}/compare/master...${effectiveUser}:opam-repository:${opamBranch}`;
-            if (dryRun) {
-                core.startGroup('Submitting to opam repository (dry-run)');
-                core.info('DRY RUN: Would submit to opam repository');
-                core.info(`DRY RUN: PR URL would be: ${opamPrUrl}`);
-                core.endGroup();
-            }
-            else if (toOpamRepository) {
-                core.startGroup('Submitting to opam repository');
-                try {
-                    process.env.DUNE_RELEASE_DELEGATE = 'github-dune-release';
-                    process.env.GITHUB_TOKEN = this.context.token;
-                    this.info('Setting GITHUB_TOKEN environment variable for dune-release');
-                    this.executor.chdir(this.context.workspace);
-                    const opamSubmitArgs = ['submit', '-p', packages, '--yes'];
-                    if (changelogPath) {
-                        opamSubmitArgs.push(`--change-log=${changelogPath}`);
-                    }
-                    if (buildDir) {
-                        opamSubmitArgs.push(`--build-dir=${buildDir}`);
-                    }
-                    if (preamble) {
-                        let changelogContent = null;
-                        if (changelogPath) {
-                            try {
-                                changelogContent = this.executor.readFile(changelogPath);
-                            }
-                            catch (error) {
-                                core.warning(`Could not read changelog for opam PR message, using preamble only: ${error.message}`);
-                            }
-                        }
-                        opamSubmitArgs.push(`--message=${composeOpamPrMessage(preamble, changelogContent)}`);
-                    }
-                    opamSubmitArgs.push(`--opam-repo=${opamRepository.owner}/${opamRepository.repo}`);
-                    opamSubmitArgs.push(`--remote-repo=git@github.com:${effectiveUser}/opam-repository`);
-                    this.info(`Running: dune-release opam ${opamSubmitArgs.join(' ')}`);
-                    this.runDuneRelease('opam', opamSubmitArgs);
-                    core.setOutput('opam-pr-url', opamPrUrl);
-                }
-                catch (error) {
-                    const message = error.message || error.toString();
-                    core.error(`Failed to submit to opam repository: ${message}`);
-                    core.error('This error occurred while running: dune-release opam submit');
-                    handleAuthError(error, 'dune-release opam submit');
-                }
-                core.endGroup();
-            }
-            else {
-                core.startGroup('Submitting to opam repository (skipped)');
-                core.warning('Skipping submission to opam-repository');
-                core.endGroup();
-            }
-            if (dryRun) {
-                core.notice(`DRY RUN completed for ${tagName} - validation passed!`);
-                core.notice(`GitHub release URL (if published): ${githubReleaseUrl}`);
-                core.notice(`Opam PR URL (if submitted): ${opamPrUrl}`);
-            }
-            else {
-                core.notice(`Release ${tagName} completed successfully!`);
-                if (toGithubReleases) {
-                    core.notice(draft ? `Draft GitHub release created, review and publish it from: ${githubReleaseUrl}` : `GitHub release: ${githubReleaseUrl}`);
-                }
-                if (toOpamRepository) {
-                    core.notice(`Opam PR: ${opamPrUrl}`);
-                    try {
-                        core.startGroup('Creating release tracking commit');
-                        let commitMessage = `release ${version}\n\n`;
-                        if (toOpamRepository) {
-                            commitMessage += `opam pr: ${opamPrUrl}\n`;
-                        }
-                        if (toGithubReleases) {
-                            commitMessage += `github release: ${githubReleaseUrl}\n`;
-                        }
-                        const currentBranch = this.exec('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { silent: true });
-                        if (currentBranch === 'HEAD') {
-                            this.info('Running on detached HEAD (tag), skipping commit creation');
-                        }
-                        else {
-                            this.exec('git', ['commit', '--allow-empty', '-m', commitMessage.trim()]);
-                            this.info('Created commit with release information');
-                            this.exec('git', ['push', 'origin', currentBranch]);
-                            this.info(`Pushed release tracking commit to ${currentBranch}`);
-                        }
-                        core.endGroup();
-                    }
-                    catch (error) {
-                        core.warning(`Could not create or push release tracking commit: ${error.message}`);
-                    }
-                }
+            if (!mode.opam && mode.github === 'publish') {
+                core.warning('opam submission disabled - will not submit to opam-repository');
             }
         }
+        this.info(`Starting release for version ${this.context.tag}`);
+    }
+    prepareChangelog(changelogPath) {
+        if (!changelogPath) {
+            core.info('No changelog specified - skipping changelog validation and processing');
+            return null;
+        }
+        core.startGroup('Validating changelog');
+        try {
+            if (!this.executor.fileExists(changelogPath)) {
+                core.warning(`Changelog file not found: ${changelogPath}`);
+                core.warning('Proceeding without changelog - release will succeed but no changelog will be included');
+                return null;
+            }
+            const version = this.context.tag;
+            const validation = (0, changelog_1.validateChangelog)(changelogPath, version);
+            validation.warnings.forEach(warning => core.warning(warning));
+            if (!validation.valid || !validation.entry) {
+                validation.errors.forEach(error => core.error(error));
+                throw new Error('Changelog validation failed. Please fix the issues and try again.');
+            }
+            const changelogFilename = path_1.default.basename(changelogPath, path_1.default.extname(changelogPath));
+            const versionChangelogPath = path_1.default.join(path_1.default.dirname(path_1.default.resolve(changelogPath)), `${changelogFilename}-${version}${path_1.default.extname(changelogPath)}`);
+            const content = (0, changelog_1.formatVersionChangelog)(validation.entry, version);
+            this.executor.writeFile(versionChangelogPath, content);
+            core.info(`Created version-specific changelog at: ${versionChangelogPath}`);
+            core.info(`Changelog content (${content.length} chars):`);
+            this.info(content.substring(0, 200) + (content.length > 200 ? '...' : ''));
+            return versionChangelogPath;
+        }
+        finally {
+            core.endGroup();
+        }
+    }
+    lintPackages(packages) {
+        core.startGroup('Linting opam files');
+        this.runDuneRelease('lint', ['-p', packages]);
+        core.endGroup();
+    }
+    distrib(options) {
+        core.startGroup('Distributing release archive');
+        const args = ['-p', options.packages, '--skip-tests', '--skip-lint'];
+        if (options.includeSubmodules) {
+            args.push('--include-submodules');
+        }
+        if (options.buildDir) {
+            args.push(`--build-dir=${options.buildDir}`);
+        }
+        this.runDuneRelease('distrib', args);
+        core.endGroup();
+    }
+    githubReleaseUrl(mode) {
+        const base = `https://github.com/${this.context.repository}/releases`;
+        return mode.kind === 'release' && mode.github === 'draft' ? base : `${base}/tag/${this.context.tag}`;
+    }
+    opamPrUrl(options) {
+        const { packages, opamRepository, duneConfig } = options;
+        const branch = `release-${packages.replace(/,/g, '-')}-${this.context.tag}`;
+        return `https://github.com/${opamRepository.owner}/${opamRepository.repo}/compare/master...${duneConfig.user}:${opamRepository.repo}:${branch}`;
+    }
+    publishToGithub(options, changelog) {
+        const { mode } = options;
+        const url = this.githubReleaseUrl(mode);
+        if (mode.kind === 'dry-run') {
+            core.startGroup('Publishing to GitHub (dry-run)');
+            core.info('DRY RUN: Would publish to GitHub');
+            core.info(`DRY RUN: Release URL would be: ${url}`);
+            core.endGroup();
+        }
+        else if (mode.github === 'skip') {
+            core.startGroup('Publishing to GitHub (skipped)');
+            core.warning('Skipping GitHub release publication');
+            core.endGroup();
+        }
+        else {
+            core.startGroup('Publishing to GitHub');
+            const args = ['--yes'];
+            if (changelog) {
+                args.push(`--change-log=${changelog}`);
+            }
+            if (options.buildDir) {
+                args.push(`--build-dir=${options.buildDir}`);
+            }
+            if (options.publishMessage) {
+                args.push(`--message=${options.publishMessage}`);
+            }
+            if (mode.github === 'draft') {
+                args.push('--draft');
+            }
+            this.runDuneRelease('publish', args);
+            core.setOutput('github-release-url', url);
+            core.endGroup();
+        }
+    }
+    packageOpam(options, changelog) {
+        core.startGroup(`Packaging opam release for ${options.packages}`);
+        const args = ['pkg', '-p', options.packages, '--yes'];
+        if (changelog) {
+            args.push(`--change-log=${changelog}`);
+        }
+        if (options.buildDir) {
+            args.push(`--build-dir=${options.buildDir}`);
+        }
+        this.runDuneRelease('opam', args);
+        core.endGroup();
+    }
+    submitToOpam(options, changelog) {
+        const { mode, opamRepository } = options;
+        const url = this.opamPrUrl(options);
+        if (mode.kind === 'dry-run') {
+            core.startGroup('Submitting to opam repository (dry-run)');
+            core.info('DRY RUN: Would submit to opam repository');
+            core.info(`DRY RUN: PR URL would be: ${url}`);
+            core.endGroup();
+        }
+        else if (!mode.opam) {
+            core.startGroup('Submitting to opam repository (skipped)');
+            core.warning('Skipping submission to opam-repository');
+            core.endGroup();
+        }
+        else {
+            this.cloneOpamRepository(options.duneConfig.local, opamRepository);
+            core.startGroup('Submitting to opam repository');
+            const args = ['submit', '-p', options.packages, '--yes'];
+            if (changelog) {
+                args.push(`--change-log=${changelog}`);
+            }
+            if (options.buildDir) {
+                args.push(`--build-dir=${options.buildDir}`);
+            }
+            if (options.preamble) {
+                let changelogContent = null;
+                if (changelog) {
+                    try {
+                        changelogContent = this.executor.readFile(changelog);
+                    }
+                    catch (error) {
+                        core.warning(`Could not read changelog for opam PR message, using preamble only: ${error.message}`);
+                    }
+                }
+                args.push(`--message=${composeOpamPrMessage(options.preamble, changelogContent)}`);
+            }
+            args.push(`--opam-repo=${opamRepository.owner}/${opamRepository.repo}`);
+            args.push(`--remote-repo=git@github.com:${options.duneConfig.user}/${opamRepository.repo}`);
+            this.runDuneRelease('opam', args);
+            core.setOutput('opam-pr-url', url);
+            core.endGroup();
+        }
+    }
+    reportSuccess(options) {
+        const { mode } = options;
+        const tag = this.context.tag;
+        const githubUrl = this.githubReleaseUrl(mode);
+        const opamUrl = this.opamPrUrl(options);
+        if (mode.kind === 'dry-run') {
+            core.notice(`DRY RUN completed for ${tag} - validation passed!`);
+            core.notice(`GitHub release URL (if published): ${githubUrl}`);
+            core.notice(`Opam PR URL (if submitted): ${opamUrl}`);
+            return;
+        }
+        core.notice(`Release ${tag} completed successfully!`);
+        if (mode.github !== 'skip') {
+            core.notice(mode.github === 'draft' ? `Draft GitHub release created, review and publish it from: ${githubUrl}` : `GitHub release: ${githubUrl}`);
+        }
+        if (mode.opam) {
+            core.notice(`Opam PR: ${opamUrl}`);
+        }
+    }
+    async runRelease(options) {
+        const { mode } = options;
+        let changelog = null;
+        try {
+            this.prepare(mode);
+            changelog = this.prepareChangelog(options.changelogPath);
+            this.lintPackages(options.packages);
+            this.setupDuneReleaseConfig(options.duneConfig);
+            this.distrib(options);
+            if (hasTargets(mode)) {
+                this.authenticate();
+            }
+            this.publishToGithub(options, changelog);
+            this.packageOpam(options, changelog);
+            this.submitToOpam(options, changelog);
+            this.reportSuccess(options);
+        }
         catch (error) {
-            const errorMessage = error.message || error.toString();
-            if (errorMessage.includes('without `workflow` scope')) {
-                core.error('GitHub token is missing the "workflow" scope');
-            }
-            else if (errorMessage.includes('Permission to') && errorMessage.includes('denied')) {
-                core.error('GitHub token does not have permission to push to the repository');
-                core.error('Make sure your token has the "repo" scope and you have push access');
-            }
-            else if (errorMessage.includes('authentication failed') || errorMessage.includes('Invalid username or token')) {
-                core.error('GitHub token authentication failed');
-                core.error('Please check that your GH_TOKEN secret is valid and not expired');
-            }
-            core.error(`Release failed: ${errorMessage}`);
-            if (dryRun) {
+            core.error(`Release failed: ${error.message || error.toString()}`);
+            if (mode.kind === 'dry-run') {
                 core.warning('DRY RUN: Skipping tag deletion on failure');
             }
-            else if (toGithubReleases || toOpamRepository) {
+            else if (hasTargets(mode)) {
                 this.deleteTag();
             }
             else {
@@ -30895,10 +30560,10 @@ class ReleaseManager {
         }
         finally {
             this.removeTokenFile();
-            if (versionChangelogPath && this.executor.fileExists(versionChangelogPath)) {
+            if (changelog && this.executor.fileExists(changelog)) {
                 try {
-                    this.executor.unlinkSync(versionChangelogPath);
-                    this.info(`Cleaned up temporary changelog: ${versionChangelogPath}`);
+                    this.executor.unlinkSync(changelog);
+                    this.info(`Cleaned up temporary changelog: ${changelog}`);
                 }
                 catch (error) {
                     core.warning(`Could not clean up temporary changelog: ${error.message}`);
@@ -30908,105 +30573,7 @@ class ReleaseManager {
     }
 }
 exports.ReleaseManager = ReleaseManager;
-function handleAuthError(error, context = '') {
-    const message = error.message || error.toString();
-    const status = error.status || error.statusCode;
-    const isAuthError = status === 401 ||
-        status === 403 ||
-        message.includes('Bad credentials') ||
-        message.includes('401') ||
-        message.includes('403') ||
-        message.includes('authentication failed') ||
-        message.includes('Invalid username or token');
-    if (isAuthError) {
-        const contextMsg = context ? ` (${context})` : '';
-        throw new Error(`GitHub authentication failed${contextMsg}: ${message}\n\n` +
-            `This usually means:\n` +
-            `  - The token is invalid or expired\n` +
-            `  - The token doesn't have the required permissions\n\n` +
-            `Required permissions for this action:\n` +
-            `  - contents: write (for creating releases)\n` +
-            `  - pull-requests: write (for submitting to opam-repository)\n\n` +
-            `If using GITHUB_TOKEN, ensure your workflow has:\n` +
-            `  permissions:\n` +
-            `    contents: write\n` +
-            `    pull-requests: write\n\n` +
-            `If using a PAT, ensure it has 'repo' scope.`);
-    }
-    throw error;
-}
-
-
-/***/ }),
-
-/***/ 1730:
-/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
-
-"use strict";
-
-var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    var desc = Object.getOwnPropertyDescriptor(m, k);
-    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
-      desc = { enumerable: true, get: function() { return m[k]; } };
-    }
-    Object.defineProperty(o, k2, desc);
-}) : (function(o, m, k, k2) {
-    if (k2 === undefined) k2 = k;
-    o[k2] = m[k];
-}));
-var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
-    Object.defineProperty(o, "default", { enumerable: true, value: v });
-}) : function(o, v) {
-    o["default"] = v;
-});
-var __importStar = (this && this.__importStar) || (function () {
-    var ownKeys = function(o) {
-        ownKeys = Object.getOwnPropertyNames || function (o) {
-            var ar = [];
-            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
-            return ar;
-        };
-        return ownKeys(o);
-    };
-    return function (mod) {
-        if (mod && mod.__esModule) return mod;
-        var result = {};
-        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
-        __setModuleDefault(result, mod);
-        return result;
-    };
-})();
-Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.parsePackagesInput = exports.defaultExecutor = exports.ReleaseManager = exports.DEFAULT_CHANGELOG_PATH = void 0;
-exports.tagFromRef = tagFromRef;
-const core = __importStar(__nccwpck_require__(7484));
-const github = __importStar(__nccwpck_require__(3228));
-const core_1 = __nccwpck_require__(828);
 exports.DEFAULT_CHANGELOG_PATH = './CHANGES.md';
-const parseInput = () => {
-    const packages = (0, core_1.parsePackagesInput)(core.getInput('packages', { required: true }));
-    const changelogInput = core.getInput('changelog').trim();
-    const changelogPath = changelogInput || exports.DEFAULT_CHANGELOG_PATH;
-    const token = core.getInput('github-token', { required: true });
-    core.setSecret(token);
-    const toOpamRepository = core.getInput('to-opam-repository') !== 'false';
-    const toGithubReleases = core.getInput('to-github-releases') !== 'false';
-    const verbose = core.getInput('verbose') === 'true';
-    const includeSubmodules = core.getInput('include-submodules') === 'true';
-    const opamRepositoryInput = core.getInput('opam-repository') || 'ocaml/opam-repository';
-    const buildDir = core.getInput('build-dir') || undefined;
-    const publishMessage = core.getInput('publish-message') || undefined;
-    const preamble = core.getInput('pr-preamble-message') || undefined;
-    const dryRun = core.getInput('dry-run') === 'true';
-    const draft = core.getInput('draft') === 'true';
-    const [opamOwner, opamRepo] = opamRepositoryInput.split('/');
-    if (!opamOwner || !opamRepo) {
-        throw new Error(`Invalid opam-repository format: ${opamRepositoryInput}. Expected: owner/repo`);
-    }
-    const opamRepository = { owner: opamOwner, repo: opamRepo };
-    return { packages, verbose, changelogPath, token, toOpamRepository, toGithubReleases, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft };
-};
 const TAG_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/;
 function tagFromRef(ref) {
     if (!ref.startsWith('refs/tags/')) {
@@ -31018,36 +30585,72 @@ function tagFromRef(ref) {
     }
     return tag;
 }
-async function main() {
+function booleanInput(getInput, name, defaultValue) {
+    const value = getInput(name).trim();
+    if (value === '') {
+        return defaultValue;
+    }
+    if (['true', 'True', 'TRUE'].includes(value)) {
+        return true;
+    }
+    if (['false', 'False', 'FALSE'].includes(value)) {
+        return false;
+    }
+    throw new Error(`Invalid boolean input ${name}: ${JSON.stringify(value)}. Expected true or false.`);
+}
+function parseInput(getInput = core.getInput) {
+    const packages = parsePackagesInput(getInput('packages', { required: true }));
+    const changelogPath = getInput('changelog').trim() || exports.DEFAULT_CHANGELOG_PATH;
+    const token = getInput('github-token', { required: true });
+    core.setSecret(token);
+    const toOpamRepository = booleanInput(getInput, 'to-opam-repository', true);
+    const toGithubReleases = booleanInput(getInput, 'to-github-releases', true);
+    const verbose = booleanInput(getInput, 'verbose', false);
+    const includeSubmodules = booleanInput(getInput, 'include-submodules', false);
+    const dryRun = booleanInput(getInput, 'dry-run', false);
+    const draft = booleanInput(getInput, 'draft', false);
+    const opamRepositoryInput = getInput('opam-repository') || 'ocaml/opam-repository';
+    const buildDir = getInput('build-dir') || undefined;
+    const publishMessage = getInput('publish-message') || undefined;
+    const preamble = getInput('pr-preamble-message') || undefined;
+    const [opamOwner, opamRepo] = opamRepositoryInput.split('/');
+    if (!opamOwner || !opamRepo) {
+        throw new Error(`Invalid opam-repository format: ${opamRepositoryInput}. Expected: owner/repo`);
+    }
+    const opamRepository = { owner: opamOwner, repo: opamRepo };
+    return { packages, verbose, changelogPath, token, toOpamRepository, toGithubReleases, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft };
+}
+async function resolveUser(getAuthenticatedLogin, fallbackOwner) {
     try {
-        const { packages, verbose, changelogPath, token, toOpamRepository, toGithubReleases, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft } = parseInput();
+        return await getAuthenticatedLogin();
+    }
+    catch (authError) {
+        if (!fallbackOwner) {
+            throw authError;
+        }
+        core.warning(`Could not get authenticated user (this is normal with GITHUB_TOKEN). Using repository owner: ${fallbackOwner}`);
+        return fallbackOwner;
+    }
+}
+async function runReleaseAction() {
+    try {
+        const input = parseInput();
+        const { packages, verbose, changelogPath, token, includeSubmodules, opamRepository, buildDir, publishMessage, preamble } = input;
         const testRefOverride = process.env.TEST_OVERRIDE_GITHUB_REF || '';
         const ref = testRefOverride || process.env.GITHUB_REF || github.context.ref;
-        tagFromRef(ref);
+        const tag = tagFromRef(ref);
         if (testRefOverride && verbose) {
             core.warning(`Using TEST_OVERRIDE_GITHUB_REF: ${testRefOverride}`);
         }
+        if (input.draft && input.toOpamRepository) {
+            core.warning('Draft mode: the opam-repository PR will not be opened. Publish the draft GitHub release first, then submit to opam.');
+        }
+        const mode = releaseMode(input);
         const octokit = github.getOctokit(token);
-        let effectiveUser;
-        try {
-            const { data: authenticatedUser } = await octokit.rest.users.getAuthenticated();
-            effectiveUser = authenticatedUser.login;
-        }
-        catch (authError) {
-            const repoOwner = github.context.repo.owner;
-            if (repoOwner) {
-                core.warning(`Could not get authenticated user (this is normal with GITHUB_TOKEN). Using repository owner: ${repoOwner}`);
-                effectiveUser = repoOwner;
-            }
-            else {
-                throw authError;
-            }
-        }
-        const opamRepoFork = `${effectiveUser}/opam-repository`;
-        const defaultOpamPath = process.env.RUNNER_TEMP ? '/home/runner/git/opam-repository' : '/tmp/opam-repository-test';
-        const opamRepoLocal = core.getInput('opam-repo-local') || defaultOpamPath;
+        const effectiveUser = await resolveUser(async () => (await octokit.rest.users.getAuthenticated()).data.login, github.context.repo.owner);
+        const opamRepoFork = `${effectiveUser}/${opamRepository.repo}`;
         const context = {
-            ref,
+            tag,
             repository: process.env.GITHUB_REPOSITORY || `${github.context.repo.owner}/${github.context.repo.repo}`,
             workspace: process.env.GITHUB_WORKSPACE || process.cwd(),
             token
@@ -31055,7 +30658,7 @@ async function main() {
         const duneConfig = {
             user: effectiveUser,
             remote: `git@github.com:${opamRepoFork}`,
-            local: opamRepoLocal
+            local: fs_1.default.mkdtempSync(path_1.default.join(process.env.RUNNER_TEMP || os_1.default.tmpdir(), 'opam-repository-'))
         };
         if (verbose) {
             core.info('=== OCaml Dune Release Action ===');
@@ -31064,11 +30667,11 @@ async function main() {
             core.info(`User: ${effectiveUser}`);
             core.info(`Opam fork: ${opamRepoFork}`);
             core.info(`Opam repository: ${opamRepository.owner}/${opamRepository.repo}`);
-            core.info(`Publish to GitHub: ${toGithubReleases}`);
-            core.info(`Submit to opam: ${toOpamRepository}`);
+            core.info(`Publish to GitHub: ${input.toGithubReleases}`);
+            core.info(`Submit to opam: ${input.toOpamRepository}`);
             core.info(`Include submodules: ${includeSubmodules}`);
-            core.info(`Dry run: ${dryRun}`);
-            core.info(`Draft: ${draft}`);
+            core.info(`Dry run: ${input.dryRun}`);
+            core.info(`Draft: ${input.draft}`);
             if (buildDir)
                 core.info(`Build directory: ${buildDir}`);
             if (publishMessage)
@@ -31077,8 +30680,9 @@ async function main() {
                 core.info(`Opam PR preamble: ${preamble}`);
             core.info('================================');
         }
-        const releaseManager = new core_1.ReleaseManager(context, verbose);
-        await releaseManager.runRelease(packages, changelogPath, duneConfig, toGithubReleases, toOpamRepository, includeSubmodules, opamRepository, buildDir, publishMessage, preamble, dryRun, draft);
+        await new ReleaseManager(context, verbose).runRelease({
+            packages, changelogPath, duneConfig, opamRepository, mode, includeSubmodules, buildDir, publishMessage, preamble
+        });
         core.setOutput('release-status', 'success');
     }
     catch (error) {
@@ -31087,15 +30691,31 @@ async function main() {
         process.exit(1);
     }
 }
-const isTest = process.env.NODE_TEST_CONTEXT !== undefined || process.argv.some(arg => arg.includes('--test'));
-if (!isTest) {
-    main();
+async function runLintAction() {
+    try {
+        const packages = parsePackagesInput(core.getInput('packages', { required: true }));
+        const workspace = process.env.GITHUB_WORKSPACE || process.cwd();
+        const [file, ...prefixArgs] = findDuneRelease(exports.defaultExecutor, workspace);
+        const args = [...prefixArgs, 'lint', '-p', packages];
+        const command = [file, ...args].join(' ');
+        core.startGroup('Linting opam files');
+        try {
+            exports.defaultExecutor.exec(file, args);
+        }
+        catch (error) {
+            throw new Error(`Command failed: ${command}\n${error.message}`);
+        }
+        finally {
+            core.endGroup();
+        }
+        core.setOutput('lint-status', 'success');
+    }
+    catch (error) {
+        core.setFailed(error.message);
+        core.setOutput('lint-status', 'failed');
+        process.exit(1);
+    }
 }
-var core_2 = __nccwpck_require__(828);
-Object.defineProperty(exports, "ReleaseManager", ({ enumerable: true, get: function () { return core_2.ReleaseManager; } }));
-Object.defineProperty(exports, "defaultExecutor", ({ enumerable: true, get: function () { return core_2.defaultExecutor; } }));
-Object.defineProperty(exports, "parsePackagesInput", ({ enumerable: true, get: function () { return core_2.parsePackagesInput; } }));
-exports["default"] = main;
 
 
 /***/ }),
@@ -33011,13 +32631,19 @@ module.exports = parseParams
 /******/ 	if (typeof __nccwpck_require__ !== 'undefined') __nccwpck_require__.ab = __dirname + "/";
 /******/ 	
 /************************************************************************/
-/******/ 	
-/******/ 	// startup
-/******/ 	// Load entry module and return exports
-/******/ 	// This entry module is referenced by other modules so it can't be inlined
-/******/ 	var __webpack_exports__ = __nccwpck_require__(1730);
-/******/ 	module.exports = __webpack_exports__;
-/******/ 	
+var __webpack_exports__ = {};
+// This entry need to be wrapped in an IIFE because it need to be in strict mode.
+(() => {
+"use strict";
+var exports = __webpack_exports__;
+
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+const core_1 = __nccwpck_require__(828);
+(0, core_1.runReleaseAction)();
+
+})();
+
+module.exports = __webpack_exports__;
 /******/ })()
 ;
 //# sourceMappingURL=index.js.map
